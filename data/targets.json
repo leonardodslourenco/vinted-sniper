@@ -1,183 +1,204 @@
 [
   {
-    "id": "gpu_rtx_3060",
-    "name": "NVIDIA RTX 3060",
-    "niche": "Hardware PC",
-    "catalog_id": 3602,
-    "search_query": "RTX 3060",
+    "id": "console_switch_oled",
+    "name": "Nintendo Switch OLED",
+    "niche": "Gaming",
+    "catalog_id": 3025,
+    "search_query": "Switch OLED",
     "required_groups": [
-      ["rtx"],
-      ["3060"]
+      ["switch"],
+      ["oled"]
     ],
     "exclude_keywords": [
-      "3060 ti", "3060ti", "laptop", "portatil", "portable", "notebook",
-      "pc gamer", "pc gaming", "ordenador", "torre", "waterblock", "cooler",
-      "ventoinha", "fan only", "backplate", "riser", "suporte", "bracket", "cabo", "cable"
+      "capa", "pelicula", "vidro", "cabo", "carregador", "dock", "suporte",
+      "housse", "coque", "etui", "funda", "chargeur", "cargador", "cable",
+      "case", "cover", "screen protector", "joycon", "joy-con", "comando",
+      "manette", "mando", "controller", "grip", "bolsa", "sacoche", "lite",
+      "jogo", "game", "jeu", "juego", "so consola", "tablet only", "tablette seule",
+      "solo consola", "ecran seul"
     ],
     "allowed_sizes": [],
-    "allowed_conditions": [],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
     "min_discount_pct": 30.0,
-    "min_net_margin_eur": 30.0,
+    "min_net_margin_eur": 40.0,
     "estimated_shipping_eur": 5.0,
-    "min_price_eur": 30.0,
+    "min_price_eur": 35.0,
     "verify_mode": "verify_first",
     "enabled": true
   },
   {
-    "id": "gpu_rtx_3070",
-    "name": "NVIDIA RTX 3070",
-    "niche": "Hardware PC",
-    "catalog_id": 3602,
-    "search_query": "RTX 3070",
+    "id": "console_new_3ds_xl",
+    "name": "Nintendo New 3DS XL",
+    "niche": "Gaming",
+    "catalog_id": 3025,
+    "search_query": "New 3DS XL",
     "required_groups": [
-      ["rtx"],
-      ["3070"]
+      ["new"],
+      ["3ds"],
+      ["xl"]
     ],
     "exclude_keywords": [
-      "3070 ti", "3070ti", "laptop", "portatil", "portable", "notebook",
-      "pc gamer", "pc gaming", "ordenador", "torre", "waterblock", "cooler",
-      "ventoinha", "fan only", "backplate", "riser", "suporte", "bracket", "cabo", "cable"
+      "capa", "pelicula", "cabo", "carregador", "caneta", "stylus", "stylet",
+      "housse", "coque", "etui", "funda", "chargeur", "cargador", "cable",
+      "case", "cover", "bolsa", "sacoche", "bateria", "battery", "jogo",
+      "game", "jeu", "juego", "2ds", "shell", "carcaca", "coque de remplacement"
     ],
     "allowed_sizes": [],
-    "allowed_conditions": [],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
     "min_discount_pct": 30.0,
-    "min_net_margin_eur": 35.0,
+    "min_net_margin_eur": 45.0,
+    "estimated_shipping_eur": 4.5,
+    "min_price_eur": 25.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "console_steam_deck",
+    "name": "Steam Deck",
+    "niche": "Gaming",
+    "catalog_id": 3025,
+    "search_query": "Steam Deck",
+    "required_groups": [
+      ["steam"],
+      ["deck"]
+    ],
+    "exclude_keywords": [
+      "capa", "pelicula", "vidro", "cabo", "carregador", "dock", "suporte",
+      "housse", "coque", "etui", "funda", "chargeur", "cargador", "cable",
+      "case", "cover", "skin", "sticker", "autocolante", "bolsa", "sacoche",
+      "mochila", "ssd", "sd card", "thumbstick", "grip", "ventoinha", "cooler",
+      "station d accueil"
+    ],
+    "allowed_sizes": [],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
+    "min_discount_pct": 28.0,
+    "min_net_margin_eur": 60.0,
+    "estimated_shipping_eur": 6.0,
+    "min_price_eur": 80.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "audio_sony_xm5",
+    "name": "Sony WH-1000XM5",
+    "niche": "Audio & Tech",
+    "catalog_id": 3678,
+    "search_query": "Sony WH-1000XM5",
+    "required_groups": [
+      ["sony"],
+      ["xm5", "1000xm5"]
+    ],
+    "exclude_keywords": [
+      "wf-1000xm5", "wf1000xm5", "wf 1000xm5", "earbuds", "auriculares",
+      "ecouteurs", "almofada", "almofadas", "earpads", "coussinets", "cabo",
+      "cable", "capa", "case", "etui", "funda", "coque", "housse", "suporte",
+      "stand", "xm4", "xm3", "diadema", "arceau", "headband", "dobradica"
+    ],
+    "allowed_sizes": [],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 40.0,
     "estimated_shipping_eur": 5.0,
     "min_price_eur": 40.0,
     "verify_mode": "verify_first",
     "enabled": true
   },
   {
-    "id": "cpu_ryzen_5600",
-    "name": "AMD Ryzen 5 5600 / 5600X",
-    "niche": "Hardware PC",
-    "catalog_id": 3599,
-    "search_query": "Ryzen 5600",
+    "id": "watch_garmin_fenix7",
+    "name": "Garmin Fenix 7",
+    "niche": "Wearables",
+    "catalog_id": 3035,
+    "search_query": "Garmin Fenix 7",
     "required_groups": [
-      ["ryzen"],
-      ["5600", "5600x"]
+      ["garmin"],
+      ["fenix"],
+      ["7", "7x", "7s"]
     ],
     "exclude_keywords": [
-      "5600g", "5600gt", "5600h", "5600u", "cooler", "dissipador", "ventirad",
-      "ventoinha", "pasta termica", "motherboard", "placa mae", "placa base",
-      "carte mere", "chaveiro", "keychain", "porte-cles"
+      "bracelete", "pulseira", "strap", "band", "correa", "cinturino", "quickfit",
+      "capa", "pelicula", "protetor", "vidro", "carregador", "cabo", "suporte",
+      "coque", "funda", "chargeur", "cargador", "cable", "fenix 5", "fenix 6", "fenix 3"
     ],
     "allowed_sizes": [],
-    "allowed_conditions": [],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
     "min_discount_pct": 30.0,
-    "min_net_margin_eur": 20.0,
+    "min_net_margin_eur": 50.0,
     "estimated_shipping_eur": 4.5,
-    "min_price_eur": 15.0,
+    "min_price_eur": 60.0,
     "verify_mode": "verify_first",
     "enabled": true
   },
   {
-    "id": "ram_ddr4_sodimm_16gb",
-    "name": "RAM DDR4 SO-DIMM 16GB+",
-    "niche": "Hardware PC",
-    "catalog_id": 3603,
-    "search_query": "DDR4 16GB",
+    "id": "camera_sony_a6000",
+    "name": "Sony A6000",
+    "niche": "Cameras",
+    "catalog_id": 3054,
+    "search_query": "Sony A6000",
     "required_groups": [
-      ["ddr4", "pc4"]
+      ["sony"],
+      ["a6000", "alpha 6000", "ilce-6000", "ilce 6000"]
     ],
-    "exclude_keywords": [],
+    "exclude_keywords": [
+      "capa", "bolsa", "mala", "correia", "alca", "bateria", "carregador",
+      "tripe", "cabo", "housse", "etui", "funda", "sacoche", "chargeur",
+      "cargador", "strap", "battery", "cable", "cage", "gaiola", "pelicula",
+      "vidro", "filtro", "filter", "tampa", "lens cap", "dummy", "bouchon"
+    ],
     "allowed_sizes": [],
-    "allowed_conditions": [],
-    "min_discount_pct": 30.0,
-    "min_net_margin_eur": 15.0,
-    "estimated_shipping_eur": 4.0,
-    "min_price_eur": 5.0,
-    "special_evaluator": "ram_ddr4_sodimm",
-    "ram_min_gb": 16,
-    "ram_max_eur_per_gb": 2.0,
-    "verify_mode": "verify_first",
-    "enabled": true
-  },
-  {
-    "id": "sneaker_nb_2002r",
-    "name": "New Balance 2002R",
-    "niche": "Fashion & Sneakers",
-    "catalog_id": 1242,
-    "search_query": "New Balance 2002R",
-    "required_groups": [
-      ["new balance", "nb"],
-      ["2002r", "2002"]
-    ],
-    "exclude_keywords": [
-      "atacadores", "laces", "lacets", "cordones", "palmilha", "palmilhas", "insole", "semelle"
-    ],
-    "allowed_sizes": ["41", "41.5", "42", "42.5", "43", "43.5", "44", "44.5", "45"],
     "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
     "min_discount_pct": 30.0,
-    "min_net_margin_eur": 25.0,
-    "estimated_shipping_eur": 5.0,
-    "min_price_eur": 12.0,
+    "min_net_margin_eur": 55.0,
+    "estimated_shipping_eur": 5.5,
+    "min_price_eur": 60.0,
     "verify_mode": "verify_first",
     "enabled": true
   },
   {
-    "id": "sneaker_asics_gel_nyc",
-    "name": "Asics Gel-NYC",
-    "niche": "Fashion & Sneakers",
-    "catalog_id": 1242,
-    "search_query": "Asics Gel NYC",
-    "required_groups": [
-      ["asics"],
-      ["gel nyc", "gel-nyc", "nyc"]
-    ],
-    "exclude_keywords": [
-      "atacadores", "laces", "lacets", "cordones", "palmilha", "palmilhas", "insole", "semelle"
-    ],
-    "allowed_sizes": ["41", "41.5", "42", "42.5", "43", "43.5", "44", "44.5", "45"],
-    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
-    "min_discount_pct": 30.0,
-    "min_net_margin_eur": 25.0,
-    "estimated_shipping_eur": 5.0,
-    "min_price_eur": 15.0,
-    "verify_mode": "verify_first",
-    "enabled": true
-  },
-  {
-    "id": "sneaker_salomon_xt6",
-    "name": "Salomon XT-6",
-    "niche": "Fashion & Sneakers",
-    "catalog_id": 1242,
-    "search_query": "Salomon XT 6",
-    "required_groups": [
-      ["salomon"],
-      ["xt-6", "xt 6", "xt6"]
-    ],
-    "exclude_keywords": [
-      "atacadores", "laces", "lacets", "quicklace", "palmilha", "palmilhas", "insole", "semelle"
-    ],
-    "allowed_sizes": ["41", "41.5", "42", "42.5", "43", "43.5", "44", "44.5", "45"],
-    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
-    "min_discount_pct": 30.0,
-    "min_net_margin_eur": 30.0,
-    "estimated_shipping_eur": 5.0,
-    "min_price_eur": 15.0,
-    "verify_mode": "verify_first",
-    "enabled": true
-  },
-  {
-    "id": "streetwear_carhartt_detroit",
-    "name": "Carhartt WIP Detroit Jacket",
-    "niche": "Fashion & Sneakers",
+    "id": "jacket_barbour_bedale",
+    "name": "Barbour Bedale / Beaufort",
+    "niche": "Fashion & Outdoor",
     "catalog_id": 2050,
-    "search_query": "Carhartt Detroit",
+    "search_query": "Barbour Bedale",
     "required_groups": [
-      ["carhartt"],
-      ["detroit"]
+      ["barbour"],
+      ["bedale", "beaufort"]
     ],
     "exclude_keywords": [
-      "pin", "patch", "autocolante", "sticker", "cap", "bone", "beanie", "gorro", "t-shirt", "tshirt"
+      "forro", "liner", "doublure", "capuz", "hood", "capuche", "cera", "wax tin",
+      "pin", "badge", "scarf", "cachecol", "echarpe", "hat", "chapeu", "cap",
+      "bone", "colete", "gilet", "vest", "chaleco"
+    ],
+    "allowed_sizes": ["m", "l", "xl", "38", "40", "42", "44"],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 40.0,
+    "estimated_shipping_eur": 5.5,
+    "min_price_eur": 20.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "jacket_patagonia_down",
+    "name": "Patagonia Down Sweater",
+    "niche": "Fashion & Outdoor",
+    "catalog_id": 2050,
+    "search_query": "Patagonia Down Sweater",
+    "required_groups": [
+      ["patagonia"],
+      ["down", "doudoune", "plumas", "penas", "piumino"]
+    ],
+    "exclude_keywords": [
+      "colete", "vest", "gilet", "chaleco", "smanicato", "sem mangas",
+      "sleeveless", "sans manches", "sin mangas", "crianca", "kids", "enfant",
+      "nino", "bebe", "baby", "junior", "gorro", "beanie", "cap", "bone",
+      "t-shirt", "polo", "calcoes", "shorts"
     ],
     "allowed_sizes": ["m", "l", "xl"],
     "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
     "min_discount_pct": 30.0,
-    "min_net_margin_eur": 30.0,
-    "estimated_shipping_eur": 5.5,
-    "min_price_eur": 15.0,
+    "min_net_margin_eur": 35.0,
+    "estimated_shipping_eur": 5.0,
+    "min_price_eur": 20.0,
     "verify_mode": "verify_first",
     "enabled": true
   }

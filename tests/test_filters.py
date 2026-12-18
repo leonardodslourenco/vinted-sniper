@@ -40,7 +40,7 @@ def _listing(
 
 def test_pilot_targets_valid_against_vinted_catalogs() -> None:
     targets = load_targets_from_file(DEFAULT_TARGETS_PATH)
-    assert len(targets) >= 5
+    assert len(targets) == 8
     with Path(DEFAULT_CATALOGS_PATH).open("r", encoding="utf-8") as fh:
         valid_ids = {int(c["id"]) for c in json.load(fh)}
     for target in targets:
@@ -65,58 +65,79 @@ def test_normalize_size_token(raw: str, expected: str) -> None:
 @pytest.mark.parametrize(
     "title",
     [
-        "RTX 3060 12GB avariada para peças",
-        "Nvidia RTX 3060 boîte vide OVP",
-        "RTX 3060 caja vacía solo caja",
-        "RTX 3060 defekt für Bastler",
-        "RTX 3060 não comprar reservado para Joao",
-        "RTX 3060 Ti 8GB Gigabyte",
-        "Portátil gaming com RTX 3060",
+        "Nintendo Switch OLED avariada para peças",
+        "Nintendo Switch OLED boîte vide OVP",
+        "Nintendo Switch OLED caja vacía solo caja",
+        "Nintendo Switch OLED defekt für Bastler",
+        "Nintendo Switch OLED não comprar reservado para Joao",
+        "Capa protetora para Nintendo Switch OLED",
+        "Nintendo Switch Lite azul",
     ],
 )
 def test_stage1_rejects_noise_defects_and_wrong_models(title: str) -> None:
     targets = {t.id: t for t in load_targets_from_file(DEFAULT_TARGETS_PATH)}
-    res = filter_listing_stage1(_listing(title, price=120.0), targets["gpu_rtx_3060"])
+    res = filter_listing_stage1(_listing(title, price=120.0), targets["console_switch_oled"])
     assert res.passed is False
 
 
-def test_stage1_accepts_clean_gpu_and_avoids_substring_false_positives() -> None:
+def test_stage1_accepts_clean_console_and_avoids_substring_false_positives() -> None:
     targets = {t.id: t for t in load_targets_from_file(DEFAULT_TARGETS_PATH)}
     res = filter_listing_stage1(
-        _listing("Gigabyte RTX 3060 12GB Novp Gaming OC", price=140.0),
-        targets["gpu_rtx_3060"],
+        _listing("Nintendo Switch OLED Branca Novp Completa", price=140.0),
+        targets["console_switch_oled"],
     )
     assert res.passed is True
 
 
-def test_stage1_sneaker_liquid_sizes_and_replica_rejection() -> None:
+def test_stage1_jacket_liquid_sizes_and_replica_rejection() -> None:
     targets = {t.id: t for t in load_targets_from_file(DEFAULT_TARGETS_PATH)}
-    nb = targets["sneaker_nb_2002r"]
+    barbour = targets["jacket_barbour_bedale"]
 
-    assert filter_listing_stage1(_listing("New Balance 2002R Grey", price=55.0, size="42.5"), nb).passed is True
-    assert filter_listing_stage1(_listing("New Balance 2002R Grey", price=55.0, size="37"), nb).passed is False
-    assert filter_listing_stage1(_listing("New Balance 2002R 1:1 pandabuy", price=55.0, size="42"), nb).passed is False
+    assert (
+        filter_listing_stage1(_listing("Barbour Bedale Wax Jacket", price=75.0, size="L"), barbour).passed
+        is True
+    )
+    assert (
+        filter_listing_stage1(_listing("Barbour Bedale Wax Jacket", price=75.0, size="40"), barbour).passed
+        is True
+    )
+    assert (
+        filter_listing_stage1(_listing("Barbour Bedale Wax Jacket", price=75.0, size="XS"), barbour).passed
+        is False
+    )
+    assert (
+        filter_listing_stage1(_listing("Barbour Bedale 1:1 pandabuy", price=75.0, size="L"), barbour).passed
+        is False
+    )
+
+
+def test_stage1_audio_excludes_earbuds_variant() -> None:
+    targets = {t.id: t for t in load_targets_from_file(DEFAULT_TARGETS_PATH)}
+    xm5 = targets["audio_sony_xm5"]
+
+    assert filter_listing_stage1(_listing("Sony WH-1000XM5 Black", price=120.0), xm5).passed is True
+    assert filter_listing_stage1(_listing("Sony WF-1000XM5 earbuds", price=120.0), xm5).passed is False
 
 
 def test_stage2_rejects_hidden_defect_in_description_but_allows_shipping_box() -> None:
     targets = {t.id: t for t in load_targets_from_file(DEFAULT_TARGETS_PATH)}
-    gpu = targets["gpu_rtx_3060"]
+    switch = targets["console_switch_oled"]
 
     clean_detail = ListingDetail(
         item_id="1",
-        description="Usada solo para gaming, se enviará en una caja de AMD.",
+        description="Usada pouco tempo, envio noutra caixa bem embalada.",
         can_buy=True,
         is_reserved=False,
     )
-    assert filter_listing_stage2(clean_detail, gpu).passed is True
+    assert filter_listing_stage2(clean_detail, switch).passed is True
 
     broken_detail = ListingDetail(
         item_id="2",
-        description="Liga mas dá artefactos no ecrã, vendo para peças.",
+        description="Tem o ecrã partido e não liga, vendo para peças.",
         can_buy=True,
         is_reserved=False,
     )
-    assert filter_listing_stage2(broken_detail, gpu).passed is False
+    assert filter_listing_stage2(broken_detail, switch).passed is False
 
     reserved_detail = ListingDetail(
         item_id="3",
@@ -124,7 +145,7 @@ def test_stage2_rejects_hidden_defect_in_description_but_allows_shipping_box() -
         can_buy=True,
         is_reserved=True,
     )
-    assert filter_listing_stage2(reserved_detail, gpu).passed is False
+    assert filter_listing_stage2(reserved_detail, switch).passed is False
 
 
 def test_ram_evaluator_calibration_vs_snipe_mode() -> None:

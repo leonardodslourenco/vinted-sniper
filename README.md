@@ -2,7 +2,7 @@
 
 Discord bot and CLI tool for monitoring `Vinted.pt` and catching listings priced well below normal second-hand market value.
 
-Instead of relying on static max-price caps per category, it tracks specific items (GPUs, CPUs, RAM, sneakers, jackets), samples current listings on Vinted to build a P25 / median market baseline, and only alerts when a listing clears both a discount threshold and a minimum net margin after fees and estimated shipping.
+Instead of relying on static max-price caps per category, it tracks specific high-demand items (consoles, headphones, sports watches, cameras, outdoor jackets), samples current listings on Vinted to build a P25 / median market baseline, and only alerts when a listing clears both a discount threshold and a minimum net margin after fees and estimated shipping.
 
 ## How it works
 
@@ -19,7 +19,7 @@ Instead of relying on static max-price caps per category, it tracks specific ite
 - `vinted_sniper/storage/`: async SQLite persistence (`aiosqlite`)
 - `vinted_sniper/engine/`: 2-stage scan pipeline and baseline calibration
 - `vinted_sniper/bot/`: Discord bot with slash commands and deal embeds
-- `data/targets.json`: default target definitions (Hardware PC and Fashion/Sneakers)
+- `data/targets.json`: default target definitions (Gaming, Audio/Tech, Wearables, Cameras, Outdoor)
 - `data/vinted_catalogs.json`: Vinted.pt catalog ID reference
 
 ## Setup
@@ -48,7 +48,7 @@ Calibrate baselines against live Vinted.pt listings:
 
 ```powershell
 .\.venv\Scripts\python.exe -m vinted_sniper calibrate
-.\.venv\Scripts\python.exe -m vinted_sniper calibrate --target gpu_rtx_3060
+.\.venv\Scripts\python.exe -m vinted_sniper calibrate --target console_switch_oled
 ```
 
 Run a dry-run scan in the terminal without Discord:
