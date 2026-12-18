@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.db
+*.db-wal
+*.db-shm
+historico_artigos.json
+data/*.db
+data/*.db-*
+.agents/
+AGENTS.md
+RUBRIC_CHECKLIST.md
+legacy/

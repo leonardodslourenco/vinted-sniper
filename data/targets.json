@@ -1,0 +1,184 @@
+[
+  {
+    "id": "gpu_rtx_3060",
+    "name": "NVIDIA RTX 3060",
+    "niche": "Hardware PC",
+    "catalog_id": 3602,
+    "search_query": "RTX 3060",
+    "required_groups": [
+      ["rtx"],
+      ["3060"]
+    ],
+    "exclude_keywords": [
+      "3060 ti", "3060ti", "laptop", "portatil", "portable", "notebook",
+      "pc gamer", "pc gaming", "ordenador", "torre", "waterblock", "cooler",
+      "ventoinha", "fan only", "backplate", "riser", "suporte", "bracket", "cabo", "cable"
+    ],
+    "allowed_sizes": [],
+    "allowed_conditions": [],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 30.0,
+    "estimated_shipping_eur": 5.0,
+    "min_price_eur": 30.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "gpu_rtx_3070",
+    "name": "NVIDIA RTX 3070",
+    "niche": "Hardware PC",
+    "catalog_id": 3602,
+    "search_query": "RTX 3070",
+    "required_groups": [
+      ["rtx"],
+      ["3070"]
+    ],
+    "exclude_keywords": [
+      "3070 ti", "3070ti", "laptop", "portatil", "portable", "notebook",
+      "pc gamer", "pc gaming", "ordenador", "torre", "waterblock", "cooler",
+      "ventoinha", "fan only", "backplate", "riser", "suporte", "bracket", "cabo", "cable"
+    ],
+    "allowed_sizes": [],
+    "allowed_conditions": [],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 35.0,
+    "estimated_shipping_eur": 5.0,
+    "min_price_eur": 40.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "cpu_ryzen_5600",
+    "name": "AMD Ryzen 5 5600 / 5600X",
+    "niche": "Hardware PC",
+    "catalog_id": 3599,
+    "search_query": "Ryzen 5600",
+    "required_groups": [
+      ["ryzen"],
+      ["5600", "5600x"]
+    ],
+    "exclude_keywords": [
+      "5600g", "5600gt", "5600h", "5600u", "cooler", "dissipador", "ventirad",
+      "ventoinha", "pasta termica", "motherboard", "placa mae", "placa base",
+      "carte mere", "chaveiro", "keychain", "porte-cles"
+    ],
+    "allowed_sizes": [],
+    "allowed_conditions": [],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 20.0,
+    "estimated_shipping_eur": 4.5,
+    "min_price_eur": 15.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "ram_ddr4_sodimm_16gb",
+    "name": "RAM DDR4 SO-DIMM 16GB+",
+    "niche": "Hardware PC",
+    "catalog_id": 3603,
+    "search_query": "DDR4 16GB",
+    "required_groups": [
+      ["ddr4", "pc4"]
+    ],
+    "exclude_keywords": [],
+    "allowed_sizes": [],
+    "allowed_conditions": [],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 15.0,
+    "estimated_shipping_eur": 4.0,
+    "min_price_eur": 5.0,
+    "special_evaluator": "ram_ddr4_sodimm",
+    "ram_min_gb": 16,
+    "ram_max_eur_per_gb": 2.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "sneaker_nb_2002r",
+    "name": "New Balance 2002R",
+    "niche": "Fashion & Sneakers",
+    "catalog_id": 1242,
+    "search_query": "New Balance 2002R",
+    "required_groups": [
+      ["new balance", "nb"],
+      ["2002r", "2002"]
+    ],
+    "exclude_keywords": [
+      "atacadores", "laces", "lacets", "cordones", "palmilha", "palmilhas", "insole", "semelle"
+    ],
+    "allowed_sizes": ["41", "41.5", "42", "42.5", "43", "43.5", "44", "44.5", "45"],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 25.0,
+    "estimated_shipping_eur": 5.0,
+    "min_price_eur": 12.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "sneaker_asics_gel_nyc",
+    "name": "Asics Gel-NYC",
+    "niche": "Fashion & Sneakers",
+    "catalog_id": 1242,
+    "search_query": "Asics Gel NYC",
+    "required_groups": [
+      ["asics"],
+      ["gel nyc", "gel-nyc", "nyc"]
+    ],
+    "exclude_keywords": [
+      "atacadores", "laces", "lacets", "cordones", "palmilha", "palmilhas", "insole", "semelle"
+    ],
+    "allowed_sizes": ["41", "41.5", "42", "42.5", "43", "43.5", "44", "44.5", "45"],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 25.0,
+    "estimated_shipping_eur": 5.0,
+    "min_price_eur": 15.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "sneaker_salomon_xt6",
+    "name": "Salomon XT-6",
+    "niche": "Fashion & Sneakers",
+    "catalog_id": 1242,
+    "search_query": "Salomon XT 6",
+    "required_groups": [
+      ["salomon"],
+      ["xt-6", "xt 6", "xt6"]
+    ],
+    "exclude_keywords": [
+      "atacadores", "laces", "lacets", "quicklace", "palmilha", "palmilhas", "insole", "semelle"
+    ],
+    "allowed_sizes": ["41", "41.5", "42", "42.5", "43", "43.5", "44", "44.5", "45"],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 30.0,
+    "estimated_shipping_eur": 5.0,
+    "min_price_eur": 15.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  },
+  {
+    "id": "streetwear_carhartt_detroit",
+    "name": "Carhartt WIP Detroit Jacket",
+    "niche": "Fashion & Sneakers",
+    "catalog_id": 2050,
+    "search_query": "Carhartt Detroit",
+    "required_groups": [
+      ["carhartt"],
+      ["detroit"]
+    ],
+    "exclude_keywords": [
+      "pin", "patch", "autocolante", "sticker", "cap", "bone", "beanie", "gorro", "t-shirt", "tshirt"
+    ],
+    "allowed_sizes": ["m", "l", "xl"],
+    "allowed_conditions": ["new_with_tags", "new_without_tags", "very_good", "good"],
+    "min_discount_pct": 30.0,
+    "min_net_margin_eur": 30.0,
+    "estimated_shipping_eur": 5.5,
+    "min_price_eur": 15.0,
+    "verify_mode": "verify_first",
+    "enabled": true
+  }
+]
