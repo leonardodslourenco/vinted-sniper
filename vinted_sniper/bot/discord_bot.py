@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import re
@@ -134,6 +135,9 @@ def build_deal_view(deal_url: str, alert_id: int) -> discord.ui.View:
             custom_id=f"sniper:fb:{alert_id}:bad",
         )
     )
+    # Stop immediately so discord.py ViewStore does not retain every sent view forever;
+    # button clicks are handled statelessly by on_interaction().
+    view.stop()
     return view
 
 
@@ -164,7 +168,10 @@ class VintedSniperBot(commands.Bot):
 
     async def close(self) -> None:
         if self.snipe_loop.is_running():
+            loop_task = self.snipe_loop.get_task()
             self.snipe_loop.cancel()
+            if loop_task is not None:
+                await asyncio.gather(loop_task, return_exceptions=True)
         await self.client.close()
         await self.db.close()
         await super().close()
@@ -183,17 +190,20 @@ class VintedSniperBot(commands.Bot):
 
         alert_id = int(match.group(1))
         vote = match.group(2)
-        updated = await self.db.set_alert_feedback(alert_id, vote)
-        if updated:
-            label = "Good Deal" if vote == "good" else "False Positive"
-            await interaction.response.send_message(
-                f"Feedback saved for alert #{alert_id}: **{label}**.",
-                ephemeral=True,
-            )
-        else:
-            await interaction.response.send_message(
-                f"Alert #{alert_id} not found in database.", ephemeral=True
-            )
+        try:
+            updated = await self.db.set_alert_feedback(alert_id, vote)
+            if updated:
+                label = "Good Deal" if vote == "good" else "False Positive"
+                await interaction.response.send_message(
+                    f"Feedback saved for alert #{alert_id}: **{label}**.",
+                    ephemeral=True,
+                )
+            else:
+                await interaction.response.send_message(
+                    f"Alert #{alert_id} not found in database.", ephemeral=True
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to handle feedback interaction for alert #%s: %s", alert_id, exc)
 
     async def _get_alert_channel(self) -> discord.abc.Messageable | None:
         if self.alert_channel_id is None:
@@ -210,21 +220,17 @@ class VintedSniperBot(commands.Bot):
     async def _send_deal_alert(self, deal: DealEvaluation) -> None:
         channel = await self._get_alert_channel()
         if channel is None:
-            logger.warning("Alert channel not set; skipping send for %s", deal.listing.item_id)
-            return
+            raise RuntimeError(f"Alert channel not set; cannot send alert for {deal.listing.item_id}")
 
         alert_id = await self.db.record_alert(deal)
         embed = build_deal_embed(deal)
         view = build_deal_view(deal.listing.url, alert_id)
         try:
             msg = await channel.send(embed=embed, view=view)
-            await self.db.conn.execute(
-                "UPDATE alerts SET discord_message_id = ? WHERE id = ?",
-                (str(msg.id), alert_id),
-            )
-            await self.db.conn.commit()
-        except discord.DiscordException as exc:
-            logger.warning("Failed to send Discord embed for %s: %s", deal.listing.item_id, exc)
+        except discord.DiscordException:
+            await self.db.delete_alert(alert_id)
+            raise
+        await self.db.update_alert_message_id(alert_id, str(msg.id))
 
     @tasks.loop(seconds=30)
     async def snipe_loop(self) -> None:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+
+import pytest
 
 from vinted_sniper.core.models import (
     DealEvaluation,
@@ -81,6 +84,52 @@ async def test_database_targets_seen_baselines_and_feedback(tmp_path: Path) -> N
             risk=RiskAssessment(level="low", flags=[]),
         )
         alert_id = await db.record_alert(deal)
+        assert await db.has_alerted_item("999") is True
+        assert await db.update_alert_message_id(alert_id, "123456789") is True
         assert await db.set_alert_feedback(alert_id, "good") is True
         summary = await db.get_feedback_summary()
         assert summary == {"total": 1, "good": 1, "bad": 0}
+        by_target = await db.get_feedback_by_target()
+        assert by_target == {"gpu_rtx_3060": {"total": 1, "good": 1, "bad": 0}}
+
+        # Bot settings persistence
+        await db.set_setting("alert_channel_id", "55555")
+        assert await db.get_setting("alert_channel_id") == "55555"
+        await db.set_setting("alert_channel_id", None)
+        assert await db.get_setting("alert_channel_id") is None
+
+
+async def test_database_atomic_seed_rollback_and_concurrent_writes(tmp_path: Path) -> None:
+    db_file = tmp_path / "atomic.db"
+    async with SniperDatabase(db_file) as db:
+        valid = TargetSKU(
+            id="t_valid",
+            name="Valid",
+            niche="Tech",
+            catalog_id=3580,
+            search_query="Dell",
+        )
+        invalid = TargetSKU(
+            id="t_bad",
+            name="Invalid",
+            niche="Tech",
+            catalog_id=-1,
+            search_query="Bad",
+        )
+        with pytest.raises(ValueError):
+            await db.seed_targets_if_empty([valid, invalid])
+        assert await db.list_targets() == []
+
+        await db.upsert_target(valid)
+        await asyncio.gather(
+            db.mark_seen("t_valid", ["1", "2", "3"]),
+            db.record_price_samples("t_valid", [("1", 100.0, 105.0), ("2", 120.0, 126.0)]),
+            db.set_target_enabled("t_valid", False),
+            db.set_setting("paused", "1"),
+        )
+        assert await db.count_seen("t_valid") == 3
+        assert (await db.get_target("t_valid")).enabled is False  # type: ignore[union-attr]
+        assert await db.get_setting("paused") == "1"
+
+        pruned = await db.prune_old_data(seen_max_age_days=30, max_samples_per_target=1)
+        assert pruned["samples_deleted"] == 1

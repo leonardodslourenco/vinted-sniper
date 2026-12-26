@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -25,33 +26,53 @@ _RE_FEEDBACK_COUNT = re.compile(r'"feedback_count":(\d+)')
 _RE_FEEDBACK_REP = re.compile(r'"feedback_reputation":([0-9.]+)')
 _RE_SELLER_BLOCK = re.compile(
     r'"business":(true|false),"feedback_count":(\d+),"feedback_reputation":([0-9.]+)'
-    r'.*?"name":"([^"]{1,80})".*?"photo":(null|\{)',
+    r'.{0,600}?"name":"([^"]{1,80})".{0,400}?"photo":(null|\{)',
     re.DOTALL,
 )
 _RE_ITEM_FLAGS = re.compile(
-    r'"can_buy":(true|false).*?"is_hidden":(true|false),"is_reserved":(true|false)',
+    r'"can_buy":(true|false).{0,400}?"is_hidden":(true|false),"is_reserved":(true|false)',
     re.DOTALL,
 )
 _RE_CAN_BUY = re.compile(r'"can_buy":(true|false)')
 _RE_IS_RESERVED = re.compile(r'"is_reserved":(true|false)')
 _RE_IS_HIDDEN = re.compile(r'"is_hidden":(true|false)')
+_RE_THOUSANDS_DOT = re.compile(r"^\d{1,3}(?:\.\d{3})+$")
+_RE_THOUSANDS_COMMA = re.compile(r"^\d{1,3}(?:,\d{3})+$")
 
 
 def parse_price(raw: Any) -> float | None:
     """Parse a Vinted price field (dict with `amount`, float, int, or localized string)."""
     if isinstance(raw, dict):
         raw = raw.get("amount")
-    if raw is None:
+    if raw is None or isinstance(raw, bool):
         return None
     if isinstance(raw, (int, float)):
-        return float(raw)
-    cleaned = str(raw).replace("€", "").replace(",", ".").strip()
+        val = float(raw)
+        return val if math.isfinite(val) else None
+
+    cleaned = str(raw).replace("€", "").replace("\xa0", "").replace(" ", "").strip()
     if not cleaned:
         return None
+
+    if "," in cleaned and "." in cleaned:
+        # Whichever appears last is the decimal separator; the other is thousands grouping.
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "," in cleaned:
+        if _RE_THOUSANDS_COMMA.match(cleaned):
+            cleaned = cleaned.replace(",", "")
+        else:
+            cleaned = cleaned.replace(",", ".")
+    elif "." in cleaned and _RE_THOUSANDS_DOT.match(cleaned):
+        cleaned = cleaned.replace(".", "")
+
     try:
-        return float(cleaned)
+        val = float(cleaned)
     except ValueError:
         return None
+    return val if math.isfinite(val) else None
 
 
 def extract_catalog_raw_items(html: str) -> list[dict[str, Any]]:
@@ -63,7 +84,17 @@ def extract_catalog_raw_items(html: str) -> list[dict[str, Any]]:
         return []
     idx += len(ITEMS_MARKER)
     decoder = json.JSONDecoder()
-    for window in (600_000, 2_000_000, 5_000_000):
+
+    # Bound to the enclosing </script> tag first to avoid multi-MB transient copies.
+    script_end = html.find("</script>", idx)
+    windows: list[int] = []
+    if script_end > idx:
+        windows.append(script_end - idx)
+    for w in (600_000, 2_000_000, 5_000_000):
+        if w not in windows:
+            windows.append(w)
+
+    for window in windows:
         segment = html[idx : idx + window].replace('\\"', '"').replace("\\\\", "\\")
         try:
             items, _ = decoder.raw_decode(segment)
@@ -122,11 +153,18 @@ def normalize_catalog_entry(entry: dict[str, Any]) -> Listing | None:
     first_photo = photos[0] if photos and isinstance(photos[0], dict) else {}
     photo_url = first_photo.get("url") or product.get("thumbnailUrl")
 
-    raw_url = str(product.get("url") or "")
+    raw_url = str(product.get("url") or "").strip()
+    if not raw_url:
+        return None
     url = raw_url if raw_url.startswith("http") else f"{BASE_URL}{raw_url}"
 
     user = product.get("user") if isinstance(product.get("user"), dict) else {}
     seller_id = str(user["id"]) if user.get("id") is not None else None
+
+    try:
+        fav_count = int(product.get("favouriteCount") or 0)
+    except (TypeError, ValueError):
+        fav_count = 0
 
     return Listing(
         item_id=str(item_id_raw),
@@ -140,7 +178,7 @@ def normalize_catalog_entry(entry: dict[str, Any]) -> Listing | None:
         condition=condition,
         photo_url=str(photo_url) if photo_url else None,
         is_promoted=bool(product.get("isPromoted", False)),
-        favourite_count=int(product.get("favouriteCount") or 0),
+        favourite_count=fav_count,
         seller_id=seller_id,
         is_business=bool(user.get("isBusiness", False)),
     )
@@ -164,7 +202,8 @@ def parse_catalog_html(html: str, limit: int | None = None) -> list[Listing]:
 
 def _extract_product_ld_json(html: str) -> dict[str, Any]:
     """Extract the Schema.org Product JSON-LD block from an item detail page."""
-    for raw_block in _RE_LD_JSON.findall(html):
+    for match in _RE_LD_JSON.finditer(html):
+        raw_block = match.group(1)
         try:
             payload = json.loads(raw_block.strip())
         except json.JSONDecodeError:
@@ -178,16 +217,58 @@ def _extract_product_ld_json(html: str) -> dict[str, Any]:
     return {}
 
 
+def _extract_anchored_window(
+    html: str,
+    anchor_tokens: tuple[str, ...],
+    *,
+    item_id: str | None = None,
+    before: int = 2000,
+    after: int = 4000,
+) -> str:
+    """Return an unescaped bounded window around the first matching anchor token."""
+    search_start = 0
+    if item_id:
+        # Prefer occurrences near the target item_id when Next.js includes recommended items.
+        id_patterns = (
+            f'\\"item_id\\":\\"{item_id}\\"',
+            f'"item_id":"{item_id}"',
+            f'\\"id\\":{item_id},',
+            f'"id":{item_id},',
+        )
+        for pat in id_patterns:
+            pos = html.find(pat)
+            if pos >= 0:
+                window_start = max(0, pos - 4000)
+                window_end = min(len(html), pos + 6000)
+                chunk = html[window_start:window_end]
+                if any(tok in chunk for tok in anchor_tokens):
+                    return chunk.replace('\\"', '"')
+                search_start = 0
+                break
+
+    for tok in anchor_tokens:
+        pos = html.find(tok, search_start)
+        if pos >= 0:
+            start = max(0, pos - before)
+            end = min(len(html), pos + after)
+            return html[start:end].replace('\\"', '"')
+    return ""
+
+
 def parse_item_detail_html(item_id: str, html: str) -> ListingDetail:
     """Parse Vinted `/items/<id>` HTML into a typed `ListingDetail`."""
     if not html:
-        return ListingDetail(item_id=item_id)
+        return ListingDetail(item_id=str(item_id), parsed_ok=False)
 
     ld = _extract_product_ld_json(html)
     description = str(ld.get("description") or "").strip()
 
     brand_obj = ld.get("brand")
-    brand = str(brand_obj.get("name")).strip() if isinstance(brand_obj, dict) and brand_obj.get("name") else None
+    brand = (
+        str(brand_obj.get("name")).strip()
+        if isinstance(brand_obj, dict) and brand_obj.get("name")
+        else None
+    )
 
     offers = ld.get("offers") if isinstance(ld.get("offers"), dict) else {}
     condition = str(offers.get("itemCondition")) if offers.get("itemCondition") else None
@@ -195,8 +276,20 @@ def parse_item_detail_html(item_id: str, html: str) -> ListingDetail:
     category = str(ld.get("category")) if ld.get("category") else None
     color = str(ld.get("color")) if ld.get("color") else None
 
-    # Unescape Next.js flight payload for seller reputation and item status flags
-    unescaped = html.replace('\\"', '"')
+    seller_window = _extract_anchored_window(
+        html,
+        ('\\\"feedback_count\\\":', '"feedback_count":'),
+        item_id=str(item_id),
+        before=1000,
+        after=3000,
+    )
+    flags_window = _extract_anchored_window(
+        html,
+        ('\\\"can_buy\\\":', '"can_buy":', '\\\"is_reserved\\\":', '"is_reserved":'),
+        item_id=str(item_id),
+        before=1000,
+        after=2000,
+    )
 
     seller_name: str | None = None
     seller_feedback_count: int | None = None
@@ -204,40 +297,49 @@ def parse_item_detail_html(item_id: str, html: str) -> ListingDetail:
     seller_has_photo: bool | None = None
     seller_is_business = False
 
-    seller_match = _RE_SELLER_BLOCK.search(unescaped)
-    if seller_match:
-        seller_is_business = seller_match.group(1) == "true"
-        seller_feedback_count = int(seller_match.group(2))
-        seller_reputation = float(seller_match.group(3))
-        seller_name = seller_match.group(4)
-        seller_has_photo = seller_match.group(5) == "{"
-    else:
-        fc_match = _RE_FEEDBACK_COUNT.search(unescaped)
-        fr_match = _RE_FEEDBACK_REP.search(unescaped)
-        if fc_match:
-            seller_feedback_count = int(fc_match.group(1))
-        if fr_match:
-            seller_reputation = float(fr_match.group(1))
+    if seller_window:
+        seller_match = _RE_SELLER_BLOCK.search(seller_window)
+        if seller_match:
+            seller_is_business = seller_match.group(1) == "true"
+            seller_feedback_count = int(seller_match.group(2))
+            seller_reputation = float(seller_match.group(3))
+            seller_name = seller_match.group(4)
+            seller_has_photo = seller_match.group(5) == "{"
+        else:
+            fc_match = _RE_FEEDBACK_COUNT.search(seller_window)
+            fr_match = _RE_FEEDBACK_REP.search(seller_window)
+            if fc_match:
+                seller_feedback_count = int(fc_match.group(1))
+            if fr_match:
+                seller_reputation = float(fr_match.group(1))
 
     can_buy = True
     is_reserved = False
     is_hidden = False
+    found_flags = False
 
-    flags_match = _RE_ITEM_FLAGS.search(unescaped)
-    if flags_match:
-        can_buy = flags_match.group(1) == "true"
-        is_hidden = flags_match.group(2) == "true"
-        is_reserved = flags_match.group(3) == "true"
-    else:
-        cb_match = _RE_CAN_BUY.search(unescaped)
-        res_match = _RE_IS_RESERVED.search(unescaped)
-        hid_match = _RE_IS_HIDDEN.search(unescaped)
-        if cb_match:
-            can_buy = cb_match.group(1) == "true"
-        if res_match:
-            is_reserved = res_match.group(1) == "true"
-        if hid_match:
-            is_hidden = hid_match.group(1) == "true"
+    if flags_window:
+        flags_match = _RE_ITEM_FLAGS.search(flags_window)
+        if flags_match:
+            found_flags = True
+            can_buy = flags_match.group(1) == "true"
+            is_hidden = flags_match.group(2) == "true"
+            is_reserved = flags_match.group(3) == "true"
+        else:
+            cb_match = _RE_CAN_BUY.search(flags_window)
+            res_match = _RE_IS_RESERVED.search(flags_window)
+            hid_match = _RE_IS_HIDDEN.search(flags_window)
+            if cb_match:
+                found_flags = True
+                can_buy = cb_match.group(1) == "true"
+            if res_match:
+                found_flags = True
+                is_reserved = res_match.group(1) == "true"
+            if hid_match:
+                found_flags = True
+                is_hidden = hid_match.group(1) == "true"
+
+    parsed_ok = bool(ld) or found_flags
 
     return ListingDetail(
         item_id=str(item_id),
@@ -255,4 +357,5 @@ def parse_item_detail_html(item_id: str, html: str) -> ListingDetail:
         seller_reputation=seller_reputation,
         seller_has_photo=seller_has_photo,
         seller_is_business=seller_is_business,
+        parsed_ok=parsed_ok,
     )

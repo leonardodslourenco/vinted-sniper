@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,8 +52,8 @@ def _parse_positive_float(raw: str | None, default: float, name: str) -> float:
         value = float(raw.strip())
     except ValueError as exc:
         raise ValueError(f"Environment variable {name} must be a number, got: {raw!r}") from exc
-    if value <= 0:
-        raise ValueError(f"Environment variable {name} must be positive, got: {value}")
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"Environment variable {name} must be a finite positive number, got: {value}")
     return value
 
 

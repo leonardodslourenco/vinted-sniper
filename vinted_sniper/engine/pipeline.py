@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -70,6 +71,8 @@ class SniperEngine:
         self.client = client
         self.db = db
         self.settings = settings
+        self._calibration_retry_after: dict[str, float] = {}
+        self._calibration_backoff_s: float = 1800.0
 
     async def initialize(self) -> int:
         """Seed default targets into SQLite if none are configured yet."""
@@ -80,6 +83,12 @@ class SniperEngine:
         if seeded:
             logger.info("Seeded %d default targets from %s.", seeded, self.settings.targets_path)
         return seeded
+
+    async def sync_targets_from_file(self, path: Path | None = None) -> int:
+        """Upsert targets from a JSON file into SQLite without wiping history/baselines."""
+        target_file = path or self.settings.targets_path
+        targets = load_targets_from_file(target_file)
+        return await self.db.upsert_targets_batch(targets)
 
     def is_baseline_stale(self, baseline: MarketBaseline | None) -> bool:
         """Return True if a baseline is missing or older than `baseline_refresh_hours`."""
@@ -127,11 +136,24 @@ class SniperEngine:
 
         if collected_samples:
             await self.db.record_price_samples(target.id, collected_samples)
+        else:
+            existing = await self.db.get_baseline(target.id)
+            if existing is not None:
+                logger.warning(
+                    "No new clean samples fetched for %s; keeping existing baseline from %s.",
+                    target.id,
+                    existing.updated_at,
+                )
+                self._calibration_retry_after[target.id] = (
+                    time.monotonic() + self._calibration_backoff_s
+                )
+                return existing
 
         recent_prices = await self.db.get_recent_sample_prices(target.id, limit=200)
         baseline = compute_market_baseline(target.id, recent_prices, min_samples=min_samples)
         if baseline is not None:
             await self.db.save_baseline(baseline)
+            self._calibration_retry_after.pop(target.id, None)
             logger.info(
                 "Calibrated %s: n=%d P25=%.2f€ Median=%.2f€ (range %.2f€-%.2f€)",
                 target.id,
@@ -142,6 +164,9 @@ class SniperEngine:
                 baseline.max_clean_price,
             )
         else:
+            self._calibration_retry_after[target.id] = (
+                time.monotonic() + self._calibration_backoff_s
+            )
             logger.warning(
                 "Insufficient clean samples for %s (%d < %d).",
                 target.id,
@@ -188,7 +213,9 @@ class SniperEngine:
 
         baseline = await self.db.get_baseline(target.id)
         if target.manual_ref_price is None and self.is_baseline_stale(baseline):
-            baseline = await self.calibrate_target(target, pages=1)
+            retry_after = self._calibration_retry_after.get(target.id, 0.0)
+            if time.monotonic() >= retry_after:
+                baseline = await self.calibrate_target(target, pages=1)
         if target.manual_ref_price is None and baseline is None:
             stats.rejection_reasons["no_baseline"] += 1
             return [], stats
@@ -197,6 +224,7 @@ class SniperEngine:
             search_query=target.search_query,
             catalog_id=target.catalog_id,
             brand_id=target.brand_id,
+            price_from=target.min_price_eur if target.min_price_eur > 0 else None,
             price_to=target.max_query_price,
             order="newest_first",
             limit=catalog_limit,
@@ -216,6 +244,7 @@ class SniperEngine:
             return [], stats
 
         clean_samples: list[tuple[str, float, float]] = []
+        processed_ids: list[str] = []
         deals: list[DealEvaluation] = []
         detail_checks = 0
 
@@ -223,6 +252,7 @@ class SniperEngine:
             stage1 = filter_listing_stage1(listing, target, for_calibration=False)
             if not stage1.passed:
                 stats.rejection_reasons[stage1.reason or "stage1_rejected"] += 1
+                processed_ids.append(listing.item_id)
                 continue
 
             stats.stage1_passed += 1
@@ -237,6 +267,7 @@ class SniperEngine:
             )
             if preliminary is None:
                 stats.rejection_reasons["below_flip_threshold"] += 1
+                processed_ids.append(listing.item_id)
                 continue
 
             stats.price_candidates += 1
@@ -245,16 +276,19 @@ class SniperEngine:
             if target.verify_mode == "verify_first":
                 if detail_checks >= max_detail_checks:
                     stats.rejection_reasons["detail_budget_exceeded"] += 1
+                    # Leave unmarked so the next scan can still verify this candidate.
                     continue
                 detail_checks += 1
                 detail = await self.client.fetch_item_detail(listing.item_id, listing.url)
-                if detail is None:
+                if detail is None or not detail.parsed_ok:
                     stats.rejection_reasons["detail_fetch_failed"] += 1
+                    # Transient HTTP/challenge failure: leave unmarked for retry.
                     continue
 
                 stage2 = filter_listing_stage2(detail, target)
                 if not stage2.passed:
                     stats.rejection_reasons[stage2.reason or "stage2_rejected"] += 1
+                    processed_ids.append(listing.item_id)
                     continue
                 stats.stage2_verified += 1
 
@@ -271,17 +305,41 @@ class SniperEngine:
 
             if final_deal is None:
                 stats.rejection_reasons["below_flip_threshold_post_detail"] += 1
+                processed_ids.append(listing.item_id)
                 continue
+
+            if not dry_run and await self.db.has_alerted_item(listing.item_id):
+                stats.rejection_reasons["already_alerted_other_target"] += 1
+                processed_ids.append(listing.item_id)
+                continue
+
+            if on_deal is not None:
+                try:
+                    await on_deal(final_deal)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Deal callback failed for %s (%s): %s",
+                        target.id,
+                        listing.item_id,
+                        exc,
+                    )
+                    stats.rejection_reasons["alert_delivery_failed"] += 1
+                    continue
 
             deals.append(final_deal)
             stats.deals_triggered += 1
-            if on_deal is not None:
-                await on_deal(final_deal)
+            if not dry_run:
+                # Mark immediately after confirmed delivery to prevent duplicate alerts on crash.
+                await self.db.mark_seen(target.id, [listing.item_id])
+            else:
+                processed_ids.append(listing.item_id)
 
         if not dry_run:
-            if clean_samples:
-                await self.db.record_price_samples(target.id, clean_samples)
-            await self.db.mark_seen(target.id, [item.item_id for item in new_listings])
+            await self.db.record_scan_batch(
+                target.id,
+                samples=clean_samples,
+                seen_ids=processed_ids,
+            )
 
         return deals, stats
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,7 +36,7 @@ def percentile(sorted_values: list[float], p: float) -> float:
 
 def trim_outliers_iqr(prices: list[float]) -> list[float]:
     """Remove extreme low/high outliers using Tukey IQR fences (1.5 * IQR)."""
-    clean = sorted(p for p in prices if p > 0)
+    clean = sorted(p for p in prices if math.isfinite(p) and p > 0)
     if len(clean) < 6:
         return clean
 
@@ -43,12 +44,14 @@ def trim_outliers_iqr(prices: list[float]) -> list[float]:
     q3 = percentile(clean, 75.0)
     iqr = q3 - q1
     if iqr <= 0:
-        return clean
+        # Many identical prices: still trim extreme trolls far from the cluster.
+        low_fence = max(0.01, q1 * 0.5)
+        high_fence = q3 * 2.0
+    else:
+        low_fence = max(0.01, q1 - 1.5 * iqr)
+        high_fence = q3 + 1.5 * iqr
 
-    low_fence = max(0.01, q1 - 1.5 * iqr)
-    high_fence = q3 + 1.5 * iqr
-    trimmed = [p for p in clean if low_fence <= p <= high_fence]
-    return trimmed if len(trimmed) >= 4 else clean
+    return [p for p in clean if low_fence <= p <= high_fence]
 
 
 def compute_market_baseline(
@@ -112,7 +115,9 @@ def assess_risk(
         # Common fake-item pattern on Vinted fashion listings
         is_fashion = "fashion" in target.niche.lower() or "sneaker" in target.niche.lower()
         cond_text = (detail.condition or listing.condition or "").lower()
-        is_new_cond = "new" in cond_text or "novo" in cond_text or "neuf" in cond_text
+        is_new_cond = any(
+            tok in cond_text for tok in ("new", "novo", "neuf", "nuevo", "nuovo", "neu")
+        )
         if is_fashion and fc == 0 and is_new_cond and listing.total_price >= 45.0:
             flags.append("Counterfeit risk (0-review seller on brand-new item)")
             high_risk = True

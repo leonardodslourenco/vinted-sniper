@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from vinted_sniper.config import DEFAULT_CATALOGS_PATH, DEFAULT_TARGETS_PATH, Settings
-from vinted_sniper.core.models import Listing, ListingDetail, TargetSKU
+from vinted_sniper.core.models import Listing, ListingDetail, MarketBaseline, TargetSKU
 from vinted_sniper.engine.pipeline import SniperEngine
 from vinted_sniper.storage.database import SniperDatabase
 
@@ -132,3 +132,132 @@ async def test_verify_first_pipeline_only_fetches_detail_for_price_candidates(
 
 async def _collect(bucket: list, deal: object) -> None:
     bucket.append(deal)
+
+
+async def test_pipeline_preserves_unverified_and_failed_items_and_deduplicates_alerts(
+    tmp_path: Path,
+) -> None:
+    t1 = TargetSKU(
+        id="laptop_a",
+        name="Laptop A",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="Nitro 5",
+        required_groups=[["nitro"]],
+        min_discount_pct=30.0,
+        min_net_margin_eur=30.0,
+        manual_ref_price=400.0,
+    )
+    t2 = TargetSKU(
+        id="laptop_b",
+        name="Laptop B",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="GTX 1650",
+        required_groups=[["1650"]],
+        min_discount_pct=30.0,
+        min_net_margin_eur=30.0,
+        manual_ref_price=400.0,
+    )
+    listings = [
+        Listing(
+            item_id="10",
+            title="Acer Nitro 5 GTX 1650",
+            url="https://www.vinted.pt/items/10",
+            price=200.0,
+            total_price=210.0,
+        ),
+        Listing(
+            item_id="11",
+            title="Acer Nitro 5 RTX 3050",
+            url="https://www.vinted.pt/items/11",
+            price=200.0,
+            total_price=210.0,
+        ),
+        Listing(
+            item_id="12",
+            title="Acer Nitro 5 i5",
+            url="https://www.vinted.pt/items/12",
+            price=200.0,
+            total_price=210.0,
+        ),
+    ]
+    details = {
+        "10": ListingDetail(item_id="10", description="A funcionar bem", can_buy=True),
+        # "11" missing -> simulates transient 429 detail_fetch_failed
+        # "12" exceeds max_detail_checks=2 -> detail_budget_exceeded
+        "12": ListingDetail(item_id="12", description="Impecavel", can_buy=True),
+    }
+
+    fake_client = FakeVintedClient(listings, details)
+    settings = Settings(
+        discord_token=None,
+        guild_id=None,
+        alert_channel_id=None,
+        db_path=tmp_path / "retry.db",
+        targets_path=DEFAULT_TARGETS_PATH,
+        catalogs_path=DEFAULT_CATALOGS_PATH,
+    )
+
+    async with SniperDatabase(settings.db_path) as db:
+        await db.upsert_targets_batch([t1, t2])
+        engine = SniperEngine(client=fake_client, db=db, settings=settings)  # type: ignore[arg-type]
+
+        async def record_and_send(deal: object) -> None:
+            await db.record_alert(deal)  # type: ignore[arg-type]
+
+        deals1, stats1 = await engine.scan_target(
+            t1, dry_run=False, max_detail_checks=2, on_deal=record_and_send
+        )
+        assert [d.listing.item_id for d in deals1] == ["10"]
+        assert stats1.rejection_reasons["detail_fetch_failed"] == 1
+        assert stats1.rejection_reasons["detail_budget_exceeded"] == 1
+        assert await db.is_seen("laptop_a", "10") is True
+        assert await db.is_seen("laptop_a", "11") is False
+        assert await db.is_seen("laptop_a", "12") is False
+
+        # Overlapping target t2 must NOT emit duplicate alert for already-alerted item "10"
+        deals2, stats2 = await engine.scan_target(t2, dry_run=False, on_deal=record_and_send)
+        assert deals2 == []
+        assert stats2.rejection_reasons["already_alerted_other_target"] == 1
+
+
+async def test_calibrate_target_keeps_existing_baseline_when_zero_samples_fetched(
+    tmp_path: Path,
+) -> None:
+    target = TargetSKU(
+        id="laptop_empty",
+        name="Empty",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="Empty",
+    )
+    existing = MarketBaseline(
+        target_id="laptop_empty",
+        sample_count=10,
+        p25_price=300.0,
+        median_price=350.0,
+        p75_price=400.0,
+        min_clean_price=280.0,
+        max_clean_price=420.0,
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+    fake_client = FakeVintedClient([], {})
+    settings = Settings(
+        discord_token=None,
+        guild_id=None,
+        alert_channel_id=None,
+        db_path=tmp_path / "cal.db",
+        targets_path=DEFAULT_TARGETS_PATH,
+        catalogs_path=DEFAULT_CATALOGS_PATH,
+    )
+    async with SniperDatabase(settings.db_path) as db:
+        await db.upsert_target(target)
+        await db.save_baseline(existing)
+        engine = SniperEngine(client=fake_client, db=db, settings=settings)  # type: ignore[arg-type]
+
+        result = await engine.calibrate_target(target, pages=1)
+        assert result == existing
+        stored = await db.get_baseline("laptop_empty")
+        assert stored is not None
+        assert stored.updated_at == "2026-01-01T00:00:00+00:00"
