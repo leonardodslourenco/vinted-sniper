@@ -111,6 +111,7 @@ class CatalogEntry:
 
     id: int
     title: str
+    title_norm: str
     path: str
     slug: str
     is_leaf: bool
@@ -160,11 +161,13 @@ class CatalogIndex:
             path_str = str(item.get("caminho") or item.get("path") or title).strip()
             slug = str(item.get("slug") or "").strip()
             is_leaf = bool(item.get("folha", False))
-            blob = normalize_text(f"{cid} {title} {path_str} {slug.replace('-', ' ')}")
+            title_clean = title or str(cid)
+            blob = normalize_text(f"{cid} {title_clean} {path_str} {slug.replace('-', ' ')}")
             entries.append(
                 CatalogEntry(
                     id=cid,
-                    title=title or str(cid),
+                    title=title_clean,
+                    title_norm=normalize_text(title_clean),
                     path=path_str,
                     slug=slug,
                     is_leaf=is_leaf,
@@ -206,10 +209,9 @@ class CatalogIndex:
                 score += 100
             elif str(entry.id).startswith(q):
                 score += 50
-            title_norm = normalize_text(entry.title)
-            if title_norm == q:
+            if entry.title_norm == q:
                 score += 40
-            elif q in title_norm:
+            elif q in entry.title_norm:
                 score += 20
             if entry.is_leaf:
                 score += 5

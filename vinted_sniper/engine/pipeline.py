@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -100,6 +101,7 @@ class SniperEngine:
         self._calibration_retry_after: dict[str, float] = {}
         self._calibration_backoff_s: float = 1800.0
         self._detail_cache: OrderedDict[str, tuple[float, ListingDetail]] = OrderedDict()
+        self._live_scan_lock = asyncio.Lock()
         self.last_scan_stats: dict[str, ScanStats] = {}
         self.last_scan_at: dict[str, str] = {}
         self.last_sweep_at: str | None = None
@@ -415,6 +417,7 @@ class SniperEngine:
         )
 
         deals: list[DealEvaluation] = []
+        stage2_rejected_ids: set[str] = set()
         detail_checks = 0
 
         # Pass 2: Stage 2 detail verification + alert dispatch
@@ -432,6 +435,7 @@ class SniperEngine:
                 stage2 = filter_listing_stage2(detail, target)
                 if not stage2.passed:
                     stats.rejection_reasons[stage2.reason or "stage2_rejected"] += 1
+                    stage2_rejected_ids.add(listing.item_id)
                     processed_ids.append(listing.item_id)
                     continue
                 stats.stage2_verified += 1
@@ -477,6 +481,8 @@ class SniperEngine:
                 processed_ids.append(listing.item_id)
 
         if not dry_run:
+            if stage2_rejected_ids:
+                clean_samples = [s for s in clean_samples if s[0] not in stage2_rejected_ids]
             await self.db.record_scan_batch(
                 target.id,
                 samples=clean_samples,
@@ -500,8 +506,22 @@ class SniperEngine:
         on_deal: DealCallback | None = None,
         prefetched_baseline: MarketBaseline | None = None,
         has_prefetched_baseline: bool = False,
+        _lock_held: bool = False,
     ) -> tuple[list[DealEvaluation], ScanStats]:
         """Run a 2-stage scan for one target and return qualified deals + telemetry."""
+        if not dry_run and not _lock_held:
+            async with self._live_scan_lock:
+                return await self.scan_target(
+                    target,
+                    dry_run=dry_run,
+                    catalog_limit=catalog_limit,
+                    max_detail_checks=max_detail_checks,
+                    on_deal=on_deal,
+                    prefetched_baseline=prefetched_baseline,
+                    has_prefetched_baseline=has_prefetched_baseline,
+                    _lock_held=True,
+                )
+
         existing_bl = (
             prefetched_baseline if has_prefetched_baseline else await self.db.get_baseline(target.id)
         )
@@ -536,6 +556,13 @@ class SniperEngine:
             on_deal=on_deal,
         )
 
+    @staticmethod
+    def _can_use_shared_catalog_feed(target: TargetSKU) -> bool:
+        """Return True only when a target can safely filter an unfiltered catalog feed in memory."""
+        if target.max_query_price is not None:
+            return False
+        return bool(target.required_groups) or not target.search_query or target.special_evaluator is not None
+
     async def scan_all_enabled(
         self,
         *,
@@ -544,16 +571,32 @@ class SniperEngine:
         should_stop: Callable[[], bool] | None = None,
     ) -> list[tuple[list[DealEvaluation], ScanStats]]:
         """Scan enabled targets using shared catalog-feed fan-out for overlapping groups."""
+        if not dry_run:
+            async with self._live_scan_lock:
+                return await self._scan_all_enabled_unlocked(
+                    dry_run=False, on_deal=on_deal, should_stop=should_stop
+                )
+        return await self._scan_all_enabled_unlocked(
+            dry_run=True, on_deal=on_deal, should_stop=should_stop
+        )
+
+    async def _scan_all_enabled_unlocked(
+        self,
+        *,
+        dry_run: bool,
+        on_deal: DealCallback | None,
+        should_stop: Callable[[], bool] | None,
+    ) -> list[tuple[list[DealEvaluation], ScanStats]]:
         sweep_start = time.monotonic()
         targets = await self.db.list_targets(enabled_only=True)
         baselines = await self.db.list_baselines()
         outputs: list[tuple[list[DealEvaluation], ScanStats]] = []
 
-        # Group targets sharing (catalog_id, brand_id) with no max_query_price for 1 shared poll.
+        # Group targets sharing (catalog_id, brand_id) ONLY when they can filter an unfiltered feed safely.
         shared_groups: dict[tuple[int, int | None], list[TargetSKU]] = defaultdict(list)
         standalone_targets: list[TargetSKU] = []
         for target in targets:
-            if target.max_query_price is None:
+            if self._can_use_shared_catalog_feed(target):
                 shared_groups[(target.catalog_id, target.brand_id)].append(target)
             else:
                 standalone_targets.append(target)
@@ -625,6 +668,7 @@ class SniperEngine:
                     on_deal=on_deal,
                     prefetched_baseline=baselines.get(target.id),
                     has_prefetched_baseline=True,
+                    _lock_held=not dry_run,
                 )
                 outputs.append(res)
             except Exception as exc:  # noqa: BLE001

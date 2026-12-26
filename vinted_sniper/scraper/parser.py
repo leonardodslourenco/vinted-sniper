@@ -6,6 +6,7 @@ import json
 import math
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from vinted_sniper.core.models import Listing, ListingDetail
 
@@ -23,9 +24,9 @@ _RE_LD_JSON = re.compile(
 )
 
 _RE_FEEDBACK_COUNT = re.compile(r'"feedback_count":(\d+)')
-_RE_FEEDBACK_REP = re.compile(r'"feedback_reputation":([0-9.]+)')
+_RE_FEEDBACK_REP = re.compile(r'"feedback_reputation":([0-9]+(?:\.[0-9]+)?)')
 _RE_SELLER_BLOCK = re.compile(
-    r'"business":(true|false),"feedback_count":(\d+),"feedback_reputation":([0-9.]+)'
+    r'"business":(true|false),"feedback_count":(\d+),"feedback_reputation":([0-9]+(?:\.[0-9]+)?)'
     r'.{0,600}?"name":"([^"]{1,80})".{0,400}?"photo":(null|\{)',
     re.DOTALL,
 )
@@ -156,7 +157,13 @@ def normalize_catalog_entry(entry: dict[str, Any]) -> Listing | None:
     raw_url = str(product.get("url") or "").strip()
     if not raw_url:
         return None
-    url = raw_url if raw_url.startswith("http") else f"{BASE_URL}{raw_url}"
+    if raw_url.startswith("http"):
+        host = (urlparse(raw_url).hostname or "").lower()
+        if not (host == "vinted.pt" or host.endswith(".vinted.pt")):
+            return None
+        url = raw_url
+    else:
+        url = f"{BASE_URL}{raw_url}"
 
     user = product.get("user") if isinstance(product.get("user"), dict) else {}
     seller_id = str(user["id"]) if user.get("id") is not None else None
@@ -237,14 +244,13 @@ def _extract_anchored_window(
         )
         for pat in id_patterns:
             pos = html.find(pat)
-            if pos >= 0:
+            while pos >= 0:
                 window_start = max(0, pos - 4000)
                 window_end = min(len(html), pos + 6000)
                 chunk = html[window_start:window_end]
                 if any(tok in chunk for tok in anchor_tokens):
                     return chunk.replace('\\"', '"')
-                search_start = 0
-                break
+                pos = html.find(pat, pos + len(pat))
 
     for tok in anchor_tokens:
         pos = html.find(tok, search_start)

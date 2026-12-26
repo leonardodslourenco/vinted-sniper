@@ -456,3 +456,104 @@ async def test_local_sqlite_baseline_refresh_avoids_extra_http_call(tmp_path: Pa
         assert reusable is None
         assert len(fake_client.catalog_calls) == 0
         assert refreshed.updated_at != stale_bl.updated_at
+
+
+async def test_target_without_required_groups_keeps_standalone_search_query(
+    tmp_path: Path,
+) -> None:
+    grouped_a = TargetSKU(
+        id="laptop_a",
+        name="Laptop A",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="Nitro",
+        required_groups=[["nitro"]],
+        manual_ref_price=400.0,
+    )
+    grouped_b = TargetSKU(
+        id="laptop_b",
+        name="Laptop B",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="TUF",
+        required_groups=[["tuf"]],
+        manual_ref_price=400.0,
+    )
+    # Custom target with search_query but NO required_groups must NOT be collapsed into search_query=""
+    custom_no_req = TargetSKU(
+        id="custom_thinkpad",
+        name="ThinkPad",
+        niche="Custom",
+        catalog_id=3580,
+        search_query="ThinkPad X1",
+        required_groups=[],
+        manual_ref_price=400.0,
+    )
+    fake_client = FakeVintedClient([], {})
+    settings = Settings(
+        discord_token=None,
+        guild_id=None,
+        alert_channel_id=None,
+        db_path=tmp_path / "standalone.db",
+        targets_path=DEFAULT_TARGETS_PATH,
+        catalogs_path=DEFAULT_CATALOGS_PATH,
+    )
+    async with SniperDatabase(settings.db_path) as db:
+        await db.upsert_targets_batch([grouped_a, grouped_b, custom_no_req])
+        engine = SniperEngine(client=fake_client, db=db, settings=settings)  # type: ignore[arg-type]
+        await engine.scan_all_enabled(dry_run=True)
+
+        queries = [c["search_query"] for c in fake_client.catalog_calls]
+        assert "" in queries
+        assert "ThinkPad X1" in queries
+        assert len(queries) == 2
+
+
+async def test_stage2_rejected_item_is_excluded_from_price_samples(tmp_path: Path) -> None:
+    target = TargetSKU(
+        id="laptop_clean_samples",
+        name="Clean Samples",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="Nitro",
+        required_groups=[["nitro"]],
+        min_discount_pct=20.0,
+        min_net_margin_eur=30.0,
+        manual_ref_price=500.0,
+    )
+    listings = [
+        Listing(
+            item_id="broken1",
+            title="Acer Nitro 5 RTX 3050",
+            url="https://www.vinted.pt/items/broken1",
+            price=180.0,
+            total_price=190.0,
+        ),
+        Listing(
+            item_id="normal1",
+            title="Acer Nitro 5 RTX 3050 normal",
+            url="https://www.vinted.pt/items/normal1",
+            price=450.0,
+            total_price=473.0,
+        ),
+    ]
+    details = {
+        "broken1": ListingDetail(
+            item_id="broken1", description="BIOS locked, não liga para peças", can_buy=True
+        )
+    }
+    fake_client = FakeVintedClient(listings, details)
+    settings = Settings(
+        discord_token=None,
+        guild_id=None,
+        alert_channel_id=None,
+        db_path=tmp_path / "clean_samples.db",
+        targets_path=DEFAULT_TARGETS_PATH,
+        catalogs_path=DEFAULT_CATALOGS_PATH,
+    )
+    async with SniperDatabase(settings.db_path) as db:
+        await db.upsert_target(target)
+        engine = SniperEngine(client=fake_client, db=db, settings=settings)  # type: ignore[arg-type]
+        await engine.scan_target(target, dry_run=False)
+        samples = await db.get_recent_sample_prices(target.id)
+        assert samples == [473.0]

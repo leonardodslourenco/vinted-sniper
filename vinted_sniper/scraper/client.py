@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import random
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from curl_cffi.requests import AsyncSession
 
@@ -20,6 +22,12 @@ CATALOG_URL = f"{BASE_URL}/catalog"
 MAX_RATE_LIMIT_BACKOFF_S = 600.0
 
 
+def _is_vinted_pt_url(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme in ("http", "https") and (host == "vinted.pt" or host.endswith(".vinted.pt"))
+
+
 def _parse_retry_after(headers: Any) -> float | None:
     """Parse an integer/float Retry-After HTTP header if present."""
     if headers is None:
@@ -29,7 +37,7 @@ def _parse_retry_after(headers: Any) -> float | None:
         return None
     try:
         val = float(str(raw).strip())
-        return val if val > 0 else None
+        return val if (math.isfinite(val) and val > 0) else None
     except ValueError:
         return None
 
@@ -51,6 +59,8 @@ class VintedClient:
         self._rate_limit_backoff_s = rate_limit_backoff_s
         self._timeout_s = timeout_s
         self._session: AsyncSession | None = None
+        self._retired_sessions: list[AsyncSession] = []
+        self._in_flight_count: int = 0
         self._pace_lock = asyncio.Lock()
         self._session_lock = asyncio.Lock()
         self._in_flight_sem = asyncio.Semaphore(max(1, max_in_flight))
@@ -71,16 +81,41 @@ class VintedClient:
 
     async def close(self) -> None:
         async with self._session_lock:
-            await self._close_session_unlocked()
-
-    async def _close_session_unlocked(self) -> None:
-        if self._session is not None:
-            try:
-                await self._session.close()
-            except Exception:  # noqa: BLE001
-                logger.debug("Ignoring error while closing Vinted session.", exc_info=True)
-            finally:
+            sessions_to_close: list[AsyncSession] = list(self._retired_sessions)
+            self._retired_sessions.clear()
+            if self._session is not None:
+                sessions_to_close.append(self._session)
                 self._session = None
+        for sess in sessions_to_close:
+            await self._close_session_instance(sess)
+
+    async def _close_session_instance(self, sess: AsyncSession) -> None:
+        try:
+            await sess.close()
+        except Exception:  # noqa: BLE001
+            logger.debug("Ignoring error while closing Vinted session.", exc_info=True)
+
+    async def _retire_current_session(self) -> None:
+        """Detach the current session and close it immediately if no requests are in flight."""
+        to_close: list[AsyncSession] = []
+        async with self._session_lock:
+            if self._session is not None:
+                self._retired_sessions.append(self._session)
+                self._session = None
+            if self._in_flight_count == 0 and self._retired_sessions:
+                to_close = list(self._retired_sessions)
+                self._retired_sessions.clear()
+        for sess in to_close:
+            await self._close_session_instance(sess)
+
+    async def _drain_retired_if_idle(self) -> None:
+        to_close: list[AsyncSession] = []
+        async with self._session_lock:
+            if self._in_flight_count == 0 and self._retired_sessions:
+                to_close = list(self._retired_sessions)
+                self._retired_sessions.clear()
+        for sess in to_close:
+            await self._close_session_instance(sess)
 
     def _record_rate_limit(self, url: str, headers: Any = None) -> float:
         """Compute and apply Retry-After or escalating exponential backoff for HTTP 429."""
@@ -120,36 +155,44 @@ class VintedClient:
             await asyncio.sleep(wait_s)
 
     async def ensure_session(self, *, force_refresh: bool = False) -> bool:
-        """Open or refresh the Vinted session and capture web cookies."""
+        """Open or refresh the Vinted session and capture web cookies without holding locks across sleeps."""
+        if force_refresh:
+            await self._retire_current_session()
+
         async with self._session_lock:
-            if force_refresh:
-                await self._close_session_unlocked()
             if self._session is not None:
                 return True
 
-            await self._pace_requests()
-            session = AsyncSession(impersonate=self._impersonate)
-            try:
-                response = await session.get(BASE_URL, timeout=self._timeout_s)
-                self.requests_total += 1
-                if response.status_code == 200:
-                    self._session = session
-                    self._consecutive_429 = 0
-                    self._consecutive_transport_errors = 0
-                    logger.info("Vinted session initialized (HTTP 200).")
-                    return True
-                if response.status_code == 429:
-                    self._record_rate_limit(BASE_URL, getattr(response, "headers", None))
-                else:
-                    self.last_http_error = f"Session init HTTP {response.status_code}"
-                    logger.warning("Vinted session init failed: HTTP %s", response.status_code)
-            except Exception as exc:  # noqa: BLE001
-                self.last_http_error = f"Session init error: {exc}"
-                logger.warning("Vinted session init error: %s", exc)
+        # Pace BEFORE acquiring session lock so shutdown/close never stalls on cooldown sleeps.
+        await self._pace_requests()
+        session = AsyncSession(impersonate=self._impersonate)
+        try:
+            response = await session.get(BASE_URL, timeout=self._timeout_s)
+            self.requests_total += 1
+            if response.status_code == 200:
+                async with self._session_lock:
+                    if self._session is None:
+                        self._session = session
+                        session = None  # ownership transferred
+                if session is not None:
+                    await self._close_session_instance(session)
+                self._consecutive_429 = 0
+                self._consecutive_transport_errors = 0
+                logger.info("Vinted session initialized (HTTP 200).")
+                return True
+            if response.status_code == 429:
+                self._record_rate_limit(BASE_URL, getattr(response, "headers", None))
+            else:
+                self.last_http_error = f"Session init HTTP {response.status_code}"
+                logger.warning("Vinted session init failed: HTTP %s", response.status_code)
+        except Exception as exc:  # noqa: BLE001
+            self.last_http_error = f"Session init error: {exc}"
+            logger.warning("Vinted session init error: %s", exc)
 
+        if session is not None:
             with contextlib.suppress(Exception):
                 await session.close()
-            return False
+        return False
 
     async def _get_html(self, url: str, params: dict[str, Any] | None = None) -> str | None:
         """Perform a paced GET request with automatic 401/403 session retry."""
@@ -157,13 +200,22 @@ class VintedClient:
             if not await self.ensure_session():
                 return None
 
-            async with self._session_lock:
-                session = self._session
-            if session is None:
-                return None
-
+            # Pace BEFORE borrowing self._session so a 429 sleep cannot hold a stale closed session.
             await self._pace_requests()
             async with self._in_flight_sem:
+                async with self._session_lock:
+                    session = self._session
+                    if session is not None:
+                        self._in_flight_count += 1
+                if session is None:
+                    if not await self.ensure_session():
+                        return None
+                    async with self._session_lock:
+                        session = self._session
+                        if session is None:
+                            return None
+                        self._in_flight_count += 1
+
                 try:
                     response = await session.get(url, params=params, timeout=self._timeout_s)
                     self.requests_total += 1
@@ -171,9 +223,16 @@ class VintedClient:
                     self._consecutive_transport_errors += 1
                     self.last_http_error = f"Transport error on {url}: {exc}"
                     logger.warning("HTTP request failed for %s: %s", url, exc)
-                    if self._consecutive_transport_errors >= 2:
-                        await self.close()
-                    return None
+                    response = None
+                finally:
+                    async with self._session_lock:
+                        self._in_flight_count = max(0, self._in_flight_count - 1)
+                    await self._drain_retired_if_idle()
+
+            if response is None:
+                if self._consecutive_transport_errors >= 2:
+                    await self._retire_current_session()
+                return None
 
             if response.status_code == 200:
                 self._consecutive_429 = 0
@@ -235,6 +294,9 @@ class VintedClient:
     async def fetch_item_detail(self, item_id: str, url: str) -> ListingDetail | None:
         """Fetch and parse an individual Vinted item detail page."""
         full_url = url if url.startswith("http") else f"{BASE_URL}{url}"
+        if not _is_vinted_pt_url(full_url):
+            logger.warning("Refusing to fetch non-Vinted URL for item %s: %s", item_id, full_url)
+            return None
         html = await self._get_html(full_url)
         if not html:
             return None

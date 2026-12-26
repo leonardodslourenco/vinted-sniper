@@ -133,9 +133,10 @@ def build_deal_embed(deal: DealEvaluation) -> discord.Embed:
 
         if detail.description:
             snippet = detail.description.replace("\n", " ").strip()
-            if len(snippet) > 220:
-                snippet = snippet[:217] + "..."
-            embed.add_field(name="Description", value=snippet, inline=False)
+            if snippet:
+                if len(snippet) > 220:
+                    snippet = snippet[:217] + "..."
+                embed.add_field(name="Description", value=snippet, inline=False)
 
     risk_header = _RISK_LABELS.get(deal.risk.level, deal.risk.level)
     risk_value = (
@@ -449,7 +450,7 @@ class VintedSniperBot(commands.Bot):
         )
         try:
             msg = await channel.send(content=content, embed=embed, view=view)
-        except discord.DiscordException:
+        except Exception:
             await self.db.delete_alert(alert_id)
             raise
         await self.db.update_alert_message_id(alert_id, str(msg.id))
@@ -581,7 +582,9 @@ class VintedSniperBot(commands.Bot):
             await interaction.response.send_message(embed=embed, ephemeral=True)
 
         @self.tree.command(name="set_channel", description="Send snipe alerts to this channel")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         async def set_channel_cmd(interaction: discord.Interaction) -> None:
             self.alert_channel_id = interaction.channel_id
             await self.db.set_setting(
@@ -594,14 +597,18 @@ class VintedSniperBot(commands.Bot):
             )
 
         @self.tree.command(name="pause", description="Pause the Vinted sniping loop (persisted)")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         async def pause_cmd(interaction: discord.Interaction) -> None:
             self.paused = True
             await self.db.set_setting("paused", "1")
             await interaction.response.send_message("Vinted Sniper paused.", ephemeral=True)
 
         @self.tree.command(name="resume", description="Resume the Vinted sniping loop")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         async def resume_cmd(interaction: discord.Interaction) -> None:
             self.paused = False
             self.snooze_until = None
@@ -610,7 +617,9 @@ class VintedSniperBot(commands.Bot):
             await interaction.response.send_message("Vinted Sniper resumed.", ephemeral=True)
 
         @self.tree.command(name="snooze", description="Temporarily snooze alerts for N minutes")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         @app_commands.describe(minutes="Duration in minutes (5 to 1440)")
         async def snooze_cmd(
             interaction: discord.Interaction,
@@ -628,7 +637,9 @@ class VintedSniperBot(commands.Bot):
             name="alert_config",
             description="Configure optional role pings and high-risk alert muting",
         )
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         @app_commands.describe(
             ping_role="Optional role to ping on low-risk snipes",
             clear_ping_role="Set True to remove role ping",
@@ -713,7 +724,7 @@ class VintedSniperBot(commands.Bot):
             cat_str = cat_entry.format_choice_name() if cat_entry else str(target.catalog_id)
 
             embed = discord.Embed(
-                title=f"Target: {target.name} (`{target.id}`)",
+                title=f"Target: {target.name} (`{target.id}`)"[:256],
                 color=0x2ECC71 if target.enabled else 0x95A5A6,
             )
             embed.add_field(
@@ -757,7 +768,7 @@ class VintedSniperBot(commands.Bot):
             embed.add_field(name="Required Groups", value=req_str[:1024], inline=False)
             embed.add_field(
                 name=f"Exclude Keywords ({len(target.exclude_keywords)})",
-                value=excl_preview or "None",
+                value=(excl_preview or "None")[:1024],
                 inline=False,
             )
             embed.add_field(
@@ -768,7 +779,9 @@ class VintedSniperBot(commands.Bot):
             await interaction.response.send_message(embed=embed, ephemeral=True)
 
         @self.tree.command(name="watch_toggle", description="Enable or disable a target by ID")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         @app_commands.describe(target_id="Target ID", enabled="True to enable, False to disable")
         @app_commands.autocomplete(target_id=self._autocomplete_target_id)
         async def watch_toggle_cmd(
@@ -786,7 +799,9 @@ class VintedSniperBot(commands.Bot):
             )
 
         @self.tree.command(name="watch_add", description="Add a new custom sniper target SKU")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         @app_commands.describe(
             target_id="Unique short ID (e.g. gpu_rtx_4060)",
             name="Display name",
@@ -879,7 +894,9 @@ class VintedSniperBot(commands.Bot):
             )
 
         @self.tree.command(name="watch_edit", description="Safely edit fields of an existing target")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         @app_commands.describe(
             target_id="Target ID to edit",
             name="New display name",
@@ -977,7 +994,9 @@ class VintedSniperBot(commands.Bot):
             )
 
         @self.tree.command(name="watch_remove", description="Delete a sniper target from SQLite")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         @app_commands.describe(target_id="Target ID to delete")
         @app_commands.autocomplete(target_id=self._autocomplete_target_id)
         async def watch_remove_cmd(interaction: discord.Interaction, target_id: str) -> None:
@@ -992,7 +1011,9 @@ class VintedSniperBot(commands.Bot):
             )
 
         @self.tree.command(name="scan", description="Trigger an on-demand scan now")
+        @app_commands.guild_only()
         @app_commands.default_permissions(manage_guild=True)
+        @app_commands.checks.has_permissions(manage_guild=True)
         @app_commands.describe(
             target_id="Optional single target ID (scans all enabled if omitted)",
             dry_run="Set True to preview matches without sending channel alerts or marking seen",
@@ -1031,7 +1052,12 @@ class VintedSniperBot(commands.Bot):
 
             mode = "Dry-Run" if dry_run else "Live Scan"
             embeds = _paginate_lines(f"On-Demand {mode} ({total_deals} deals)", lines or ["No enabled targets."])
-            await interaction.followup.send(embed=embeds[0], ephemeral=True)
+            if len(embeds) == 1:
+                await interaction.followup.send(embed=embeds[0], ephemeral=True)
+            else:
+                await interaction.followup.send(
+                    embed=embeds[0], view=PaginationView(embeds), ephemeral=True
+                )
 
         @self.tree.command(
             name="diagnose",
@@ -1039,7 +1065,7 @@ class VintedSniperBot(commands.Bot):
         )
         @app_commands.describe(
             target_id="Target ID to diagnose",
-            live="Run a fresh dry-run scan right now (default: use last cached scan if available)",
+            live="Run a fresh dry-run scan right now (Manage Server required)",
         )
         @app_commands.autocomplete(target_id=self._autocomplete_target_id)
         async def diagnose_cmd(
@@ -1047,15 +1073,28 @@ class VintedSniperBot(commands.Bot):
             target_id: str,
             live: bool = False,
         ) -> None:
-            await interaction.response.defer(ephemeral=True, thinking=True)
             tid = target_id.strip()
+            cached_stats = self.engine.last_scan_stats.get(tid)
+            needs_live_scrape = live or cached_stats is None
+            if needs_live_scrape:
+                perms = getattr(interaction.user, "guild_permissions", None)
+                if interaction.guild is None or perms is None or not perms.manage_guild:
+                    msg = (
+                        "You need `Manage Server` permission to trigger a live Vinted scrape."
+                        if live
+                        else f"No cached scan stats for `{tid}` yet. Wait for the next loop cycle or ask an admin to run `/diagnose live:True`."
+                    )
+                    await interaction.response.send_message(msg, ephemeral=True)
+                    return
+
+            await interaction.response.defer(ephemeral=True, thinking=True)
             target = await self.db.get_target(tid)
             if target is None:
                 await interaction.followup.send(f"Target `{tid}` not found.", ephemeral=True)
                 return
 
-            stats = self.engine.last_scan_stats.get(tid)
-            if live or stats is None:
+            stats = cached_stats
+            if needs_live_scrape or stats is None:
                 _, stats = await self.engine.scan_target(target, dry_run=True)
 
             bl = await self.db.get_baseline(tid)
@@ -1064,7 +1103,7 @@ class VintedSniperBot(commands.Bot):
                 if bl
                 else "None"
             )
-            embed = discord.Embed(title=f"Diagnostics: {target.name} (`{tid}`)", color=0x3498DB)
+            embed = discord.Embed(title=f"Diagnostics: {target.name} (`{tid}`)"[:256], color=0x3498DB)
             embed.add_field(name="Baseline", value=bl_text, inline=False)
             embed.add_field(
                 name="Last Scan Funnel",
@@ -1080,7 +1119,7 @@ class VintedSniperBot(commands.Bot):
                 top_rej = "\n".join(
                     f"- `{reason}`: {count}" for reason, count in stats.rejection_reasons.most_common(6)
                 )
-                embed.add_field(name="Top Rejection Reasons", value=top_rej, inline=False)
+                embed.add_field(name="Top Rejection Reasons", value=top_rej[:1024], inline=False)
             if stats.near_misses:
                 nm_lines = [
                     f"- [{nm.title[:48]}]({nm.url}) — **{nm.total_price:.0f}€** "
@@ -1101,11 +1140,11 @@ class VintedSniperBot(commands.Bot):
             target_id: str | None = None,
             refresh: bool = False,
         ) -> None:
-            if refresh and interaction.guild is not None:
+            if refresh:
                 perms = getattr(interaction.user, "guild_permissions", None)
-                if perms is not None and not perms.manage_guild:
+                if interaction.guild is None or perms is None or not perms.manage_guild:
                     await interaction.response.send_message(
-                        "You need `Manage Server` permission to refresh baselines.",
+                        "You need `Manage Server` permission inside a server to refresh baselines.",
                         ephemeral=True,
                     )
                     return

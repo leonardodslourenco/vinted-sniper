@@ -133,3 +133,22 @@ async def test_database_atomic_seed_rollback_and_concurrent_writes(tmp_path: Pat
 
         pruned = await db.prune_old_data(seen_max_age_days=30, max_samples_per_target=1)
         assert pruned["samples_deleted"] == 1
+
+        # Deleting a target also removes its orphaned baseline and returns isolated cache copies
+        bl = MarketBaseline(
+            target_id="t_valid",
+            sample_count=10,
+            p25_price=200.0,
+            median_price=220.0,
+            p75_price=250.0,
+            min_clean_price=190.0,
+            max_clean_price=260.0,
+            updated_at="2026-12-26T18:00:00+00:00",
+        )
+        await db.save_baseline(bl)
+        first_list = await db.list_targets()
+        first_list[0].name = "Mutated Caller Copy"
+        assert (await db.list_targets())[0].name == "Valid"
+
+        assert await db.delete_target("t_valid") is True
+        assert await db.get_baseline("t_valid") is None

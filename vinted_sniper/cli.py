@@ -11,7 +11,7 @@ from pathlib import Path
 from vinted_sniper.bot.discord_bot import VintedSniperBot
 from vinted_sniper.config import load_settings
 from vinted_sniper.core.models import DealEvaluation
-from vinted_sniper.engine.pipeline import SniperEngine
+from vinted_sniper.engine.pipeline import SniperEngine, load_targets_from_file
 from vinted_sniper.scraper.client import VintedClient
 from vinted_sniper.storage.database import SniperDatabase
 
@@ -123,12 +123,9 @@ async def _run_sync_targets(file_path: str | None) -> int:
     if not path.is_file():
         print(f"Targets file not found: {path}", file=sys.stderr)
         return 1
-    async with (
-        SniperDatabase(settings.db_path) as db,
-        VintedClient(min_request_gap_s=settings.min_request_gap_s) as client,
-    ):
-        engine = SniperEngine(client=client, db=db, settings=settings)
-        count = await engine.sync_targets_from_file(path)
+    targets = load_targets_from_file(path)
+    async with SniperDatabase(settings.db_path) as db:
+        count = await db.upsert_targets_batch(targets)
         print(f"Synced {count} targets from {path} into {settings.db_path} (history preserved).")
     return 0
 

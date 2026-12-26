@@ -97,9 +97,11 @@ class SniperDatabase:
         self.db_path = Path(db_path)
         self._conn: aiosqlite.Connection | None = None
         self._write_lock = asyncio.Lock()
-        self._targets_cache: list[TargetSKU] | None = None
+        self._targets_cache: list[dict[str, object]] | None = None
+        self._targets_cache_version: int = 0
 
     def _invalidate_targets_cache(self) -> None:
+        self._targets_cache_version += 1
         self._targets_cache = None
 
     async def connect(self) -> None:
@@ -224,20 +226,25 @@ class SniperDatabase:
             return len(targets)
 
     async def list_targets(self, *, enabled_only: bool = False) -> list[TargetSKU]:
-        """Return all stored targets (optionally filtered to enabled ones)."""
-        if self._targets_cache is None:
+        """Return fresh TargetSKU copies of stored targets (race-safe cache)."""
+        cached = self._targets_cache
+        if cached is None:
+            version_before = self._targets_cache_version
             cursor = await self.conn.execute("SELECT config_json, enabled FROM targets ORDER BY id")
             rows = await cursor.fetchall()
-            parsed: list[TargetSKU] = []
+            parsed_dicts: list[dict[str, object]] = []
             for row in rows:
                 data = json.loads(row["config_json"])
                 data["enabled"] = bool(row["enabled"])
-                parsed.append(TargetSKU.from_dict(data))
-            self._targets_cache = parsed
+                parsed_dicts.append(data)
+            if self._targets_cache_version == version_before:
+                self._targets_cache = parsed_dicts
+            cached = parsed_dicts
 
+        targets = [TargetSKU.from_dict(d) for d in cached]
         if enabled_only:
-            return [t for t in self._targets_cache if t.enabled]
-        return list(self._targets_cache)
+            return [t for t in targets if t.enabled]
+        return targets
 
     async def get_target(self, target_id: str) -> TargetSKU | None:
         """Fetch a single TargetSKU by id."""
@@ -273,12 +280,17 @@ class SniperDatabase:
             return True
 
     async def delete_target(self, target_id: str) -> bool:
-        """Delete a target by id. Returns True if deleted."""
+        """Delete a target and its orphaned baseline by id. Returns True if deleted."""
         async with self._write_lock:
-            cursor = await self.conn.execute("DELETE FROM targets WHERE id = ?", (target_id,))
-            await self.conn.commit()
-            self._invalidate_targets_cache()
-            return cursor.rowcount > 0
+            try:
+                cursor = await self.conn.execute("DELETE FROM targets WHERE id = ?", (target_id,))
+                await self.conn.execute("DELETE FROM baselines WHERE target_id = ?", (target_id,))
+                await self.conn.commit()
+                self._invalidate_targets_cache()
+                return cursor.rowcount > 0
+            except Exception:
+                await self.conn.rollback()
+                raise
 
     async def is_seen(self, target_id: str, item_id: str) -> bool:
         cursor = await self.conn.execute(
@@ -291,13 +303,18 @@ class SniperDatabase:
         """Batch-check which item_ids have already been seen for target_id."""
         if not item_ids:
             return set()
-        placeholders = ",".join("?" for _ in item_ids)
-        cursor = await self.conn.execute(
-            f"SELECT item_id FROM seen_items WHERE target_id = ? AND item_id IN ({placeholders})",
-            [target_id, *item_ids],
-        )
-        rows = await cursor.fetchall()
-        return {str(r["item_id"]) for r in rows}
+        found: set[str] = set()
+        chunk_size = 500
+        for idx in range(0, len(item_ids), chunk_size):
+            batch = item_ids[idx : idx + chunk_size]
+            placeholders = ",".join("?" for _ in batch)
+            cursor = await self.conn.execute(
+                f"SELECT item_id FROM seen_items WHERE target_id = ? AND item_id IN ({placeholders})",
+                [target_id, *batch],
+            )
+            rows = await cursor.fetchall()
+            found.update(str(r["item_id"]) for r in rows)
+        return found
 
     async def mark_seen(self, target_id: str, item_ids: list[str]) -> None:
         """Record one or more item_ids as seen for target_id."""
@@ -326,27 +343,31 @@ class SniperDatabase:
             return
         now = _utc_now()
         async with self._write_lock:
-            if samples:
-                await self.conn.executemany(
-                    """
-                    INSERT INTO price_samples (target_id, item_id, price, total_price, sampled_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(target_id, item_id) DO UPDATE SET
-                        price = excluded.price,
-                        total_price = excluded.total_price,
-                        sampled_at = excluded.sampled_at
-                    """,
-                    [(target_id, item_id, price, total_price, now) for item_id, price, total_price in samples],
-                )
-            if seen_ids:
-                await self.conn.executemany(
-                    """
-                    INSERT OR IGNORE INTO seen_items (item_id, target_id, first_seen_at)
-                    VALUES (?, ?, ?)
-                    """,
-                    [(str(item_id), target_id, now) for item_id in seen_ids],
-                )
-            await self.conn.commit()
+            try:
+                if samples:
+                    await self.conn.executemany(
+                        """
+                        INSERT INTO price_samples (target_id, item_id, price, total_price, sampled_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(target_id, item_id) DO UPDATE SET
+                            price = excluded.price,
+                            total_price = excluded.total_price,
+                            sampled_at = excluded.sampled_at
+                        """,
+                        [(target_id, item_id, price, total_price, now) for item_id, price, total_price in samples],
+                    )
+                if seen_ids:
+                    await self.conn.executemany(
+                        """
+                        INSERT OR IGNORE INTO seen_items (item_id, target_id, first_seen_at)
+                        VALUES (?, ?, ?)
+                        """,
+                        [(str(item_id), target_id, now) for item_id in seen_ids],
+                    )
+                await self.conn.commit()
+            except Exception:
+                await self.conn.rollback()
+                raise
 
     async def count_seen(self, target_id: str | None = None) -> int:
         """Count total seen items globally or for one target."""
@@ -625,32 +646,38 @@ class SniperDatabase:
         """Prune old seen_items and excess price_samples, and checkpoint the WAL."""
         cutoff = (datetime.now(UTC) - timedelta(days=seen_max_age_days)).isoformat()
         async with self._write_lock:
-            seen_cur = await self.conn.execute(
-                "DELETE FROM seen_items WHERE first_seen_at < ?", (cutoff,)
-            )
-            seen_deleted = seen_cur.rowcount if seen_cur.rowcount and seen_cur.rowcount > 0 else 0
-
-            sample_cur = await self.conn.execute(
-                """
-                DELETE FROM price_samples
-                WHERE id IN (
-                    SELECT id FROM (
-                        SELECT id,
-                               ROW_NUMBER() OVER (
-                                   PARTITION BY target_id
-                                   ORDER BY sampled_at DESC, id DESC
-                               ) AS rn
-                        FROM price_samples
-                    )
-                    WHERE rn > ?
+            try:
+                seen_cur = await self.conn.execute(
+                    "DELETE FROM seen_items WHERE first_seen_at < ?", (cutoff,)
                 )
-                """,
-                (max_samples_per_target,),
-            )
-            samples_deleted = (
-                sample_cur.rowcount if sample_cur.rowcount and sample_cur.rowcount > 0 else 0
-            )
-            await self.conn.commit()
+                seen_deleted = (
+                    seen_cur.rowcount if seen_cur.rowcount and seen_cur.rowcount > 0 else 0
+                )
+
+                sample_cur = await self.conn.execute(
+                    """
+                    DELETE FROM price_samples
+                    WHERE id IN (
+                        SELECT id FROM (
+                            SELECT id,
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY target_id
+                                       ORDER BY sampled_at DESC, id DESC
+                                   ) AS rn
+                            FROM price_samples
+                        )
+                        WHERE rn > ?
+                    )
+                    """,
+                    (max_samples_per_target,),
+                )
+                samples_deleted = (
+                    sample_cur.rowcount if sample_cur.rowcount and sample_cur.rowcount > 0 else 0
+                )
+                await self.conn.commit()
+            except Exception:
+                await self.conn.rollback()
+                raise
             if str(self.db_path) != ":memory:":
                 await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return {"seen_deleted": seen_deleted, "samples_deleted": samples_deleted}

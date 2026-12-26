@@ -130,3 +130,10 @@ async def test_client_search_catalog_passes_price_from_and_omits_empty_query(
     assert captured_params == [
         {"order": "newest_first", "catalog[]": 3580, "price_from": "70", "price_to": "500"}
     ]
+
+
+async def test_client_refuses_non_vinted_url_and_ignores_nan_retry_after() -> None:
+    client = VintedClient(min_request_gap_s=0.0, rate_limit_backoff_s=5.0)
+    assert await client.fetch_item_detail("1", "https://evil.example.com/items/1") is None
+    wait_s = client._record_rate_limit("https://www.vinted.pt/catalog", {"Retry-After": "nan"})
+    assert 5.0 <= wait_s <= 15.0
