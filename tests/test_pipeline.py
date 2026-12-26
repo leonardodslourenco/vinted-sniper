@@ -20,9 +20,11 @@ class FakeVintedClient:
     ) -> None:
         self._catalog = catalog_listings
         self._details = details
+        self.catalog_calls: list[dict[str, object]] = []
         self.detail_fetches: list[str] = []
 
-    async def search_catalog(self, **_kwargs: object) -> list[Listing]:
+    async def search_catalog(self, **kwargs: object) -> list[Listing]:
+        self.catalog_calls.append(dict(kwargs))
         return list(self._catalog)
 
     async def fetch_item_detail(self, item_id: str, _url: str) -> ListingDetail | None:
@@ -261,3 +263,196 @@ async def test_calibrate_target_keeps_existing_baseline_when_zero_samples_fetche
         stored = await db.get_baseline("laptop_empty")
         assert stored is not None
         assert stored.updated_at == "2026-01-01T00:00:00+00:00"
+
+
+async def test_shared_catalog_fanout_uses_single_request_and_caches_detail(
+    tmp_path: Path,
+) -> None:
+    t1 = TargetSKU(
+        id="laptop_nitro",
+        name="Nitro",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="Acer Nitro",
+        required_groups=[["nitro"]],
+        min_discount_pct=30.0,
+        min_net_margin_eur=30.0,
+        min_price_eur=70.0,
+        manual_ref_price=450.0,
+    )
+    t2 = TargetSKU(
+        id="laptop_tuf",
+        name="TUF",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="ASUS TUF",
+        required_groups=[["tuf"]],
+        min_discount_pct=30.0,
+        min_net_margin_eur=30.0,
+        min_price_eur=80.0,
+        manual_ref_price=500.0,
+    )
+    listings = [
+        Listing(
+            item_id="501",
+            title="Acer Nitro 5 RTX 3050",
+            url="https://www.vinted.pt/items/501",
+            price=220.0,
+            total_price=231.0,
+        ),
+        Listing(
+            item_id="502",
+            title="ASUS TUF Gaming F15",
+            url="https://www.vinted.pt/items/502",
+            price=250.0,
+            total_price=263.0,
+        ),
+        Listing(
+            item_id="503",
+            title="ASUS TUF Gaming A15 near miss",
+            url="https://www.vinted.pt/items/503",
+            price=400.0,
+            total_price=420.0,
+        ),
+    ]
+    details = {
+        "501": ListingDetail(item_id="501", description="Impecavel", can_buy=True),
+        "502": ListingDetail(item_id="502", description="Como novo", can_buy=True),
+    }
+
+    fake_client = FakeVintedClient(listings, details)
+    settings = Settings(
+        discord_token=None,
+        guild_id=None,
+        alert_channel_id=None,
+        db_path=tmp_path / "fanout.db",
+        targets_path=DEFAULT_TARGETS_PATH,
+        catalogs_path=DEFAULT_CATALOGS_PATH,
+    )
+
+    async with SniperDatabase(settings.db_path) as db:
+        await db.upsert_targets_batch([t1, t2])
+        engine = SniperEngine(client=fake_client, db=db, settings=settings)  # type: ignore[arg-type]
+
+        outputs = await engine.scan_all_enabled(dry_run=False)
+        # Only 1 shared /catalog poll for both catalog_id=3580 targets!
+        assert len(fake_client.catalog_calls) == 1
+        assert fake_client.catalog_calls[0]["search_query"] == ""
+        assert fake_client.catalog_calls[0]["catalog_id"] == 3580
+        assert fake_client.catalog_calls[0]["price_from"] == 70.0
+
+        by_tid = {stats.target_id: (deals, stats) for deals, stats in outputs}
+        assert [d.listing.item_id for d in by_tid["laptop_nitro"][0]] == ["501"]
+        assert [d.listing.item_id for d in by_tid["laptop_tuf"][0]] == ["502"]
+        assert len(by_tid["laptop_tuf"][1].near_misses) == 1
+        assert by_tid["laptop_tuf"][1].near_misses[0].item_id == "503"
+
+
+async def test_phase2_prioritizes_highest_margin_non_promoted_candidates(tmp_path: Path) -> None:
+    target = TargetSKU(
+        id="laptop_prio",
+        name="Priority Test",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="Nitro",
+        required_groups=[["nitro"]],
+        min_discount_pct=20.0,
+        min_net_margin_eur=30.0,
+        manual_ref_price=500.0,
+    )
+    listings = [
+        # Promoted, decent margin
+        Listing(
+            item_id="p1",
+            title="Acer Nitro promoted",
+            url="https://www.vinted.pt/items/p1",
+            price=250.0,
+            total_price=260.0,
+            is_promoted=True,
+        ),
+        # Non-promoted, moderate margin
+        Listing(
+            item_id="m1",
+            title="Acer Nitro medium",
+            url="https://www.vinted.pt/items/m1",
+            price=300.0,
+            total_price=315.0,
+            is_promoted=False,
+        ),
+        # Non-promoted, HUGE margin (listed last!)
+        Listing(
+            item_id="best",
+            title="Acer Nitro huge snipe",
+            url="https://www.vinted.pt/items/best",
+            price=150.0,
+            total_price=158.0,
+            is_promoted=False,
+        ),
+    ]
+    details = {
+        "best": ListingDetail(item_id="best", description="Funciona bem", can_buy=True),
+        "m1": ListingDetail(item_id="m1", description="Funciona bem", can_buy=True),
+        "p1": ListingDetail(item_id="p1", description="Funciona bem", can_buy=True),
+    }
+
+    fake_client = FakeVintedClient(listings, details)
+    settings = Settings(
+        discord_token=None,
+        guild_id=None,
+        alert_channel_id=None,
+        db_path=tmp_path / "prio.db",
+        targets_path=DEFAULT_TARGETS_PATH,
+        catalogs_path=DEFAULT_CATALOGS_PATH,
+    )
+
+    async with SniperDatabase(settings.db_path) as db:
+        await db.upsert_target(target)
+        engine = SniperEngine(client=fake_client, db=db, settings=settings)  # type: ignore[arg-type]
+
+        deals, stats = await engine.scan_target(target, dry_run=False, max_detail_checks=1)
+        # Budget=1 must pick "best" (highest non-promoted margin), not "p1" or "m1"!
+        assert fake_client.detail_fetches == ["best"]
+        assert [d.listing.item_id for d in deals] == ["best"]
+        assert stats.rejection_reasons["detail_budget_exceeded"] == 2
+
+
+async def test_local_sqlite_baseline_refresh_avoids_extra_http_call(tmp_path: Path) -> None:
+    target = TargetSKU(
+        id="laptop_local_bl",
+        name="Local BL",
+        niche="Laptops",
+        catalog_id=3580,
+        search_query="Local",
+        required_groups=[["local"]],
+    )
+    stale_bl = MarketBaseline(
+        target_id="laptop_local_bl",
+        sample_count=20,
+        p25_price=300.0,
+        median_price=350.0,
+        p75_price=400.0,
+        min_clean_price=280.0,
+        max_clean_price=420.0,
+        updated_at="2020-01-01T00:00:00+00:00",
+    )
+    fake_client = FakeVintedClient([], {})
+    settings = Settings(
+        discord_token=None,
+        guild_id=None,
+        alert_channel_id=None,
+        db_path=tmp_path / "local_bl.db",
+        targets_path=DEFAULT_TARGETS_PATH,
+        catalogs_path=DEFAULT_CATALOGS_PATH,
+    )
+    async with SniperDatabase(settings.db_path) as db:
+        await db.upsert_target(target)
+        await db.save_baseline(stale_bl)
+        samples = [(str(i), 300.0 + i * 2.0, 315.0 + i * 2.0) for i in range(25)]
+        await db.record_price_samples(target.id, samples)
+        engine = SniperEngine(client=fake_client, db=db, settings=settings)  # type: ignore[arg-type]
+
+        refreshed, reusable = await engine._ensure_fresh_baseline(target, stale_bl)
+        assert refreshed is not None
+        assert reusable is None
+        assert len(fake_client.catalog_calls) == 0
+        assert refreshed.updated_at != stale_bl.updated_at

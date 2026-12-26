@@ -97,6 +97,10 @@ class SniperDatabase:
         self.db_path = Path(db_path)
         self._conn: aiosqlite.Connection | None = None
         self._write_lock = asyncio.Lock()
+        self._targets_cache: list[TargetSKU] | None = None
+
+    def _invalidate_targets_cache(self) -> None:
+        self._targets_cache = None
 
     async def connect(self) -> None:
         if str(self.db_path) != ":memory:":
@@ -145,6 +149,7 @@ class SniperDatabase:
                 ),
             )
             await self.conn.commit()
+            self._invalidate_targets_cache()
 
     async def upsert_targets_batch(self, targets: list[TargetSKU]) -> int:
         """Atomically validate and upsert multiple targets in a single transaction."""
@@ -176,6 +181,7 @@ class SniperDatabase:
                     rows,
                 )
                 await self.conn.commit()
+                self._invalidate_targets_cache()
             except Exception:
                 await self.conn.rollback()
                 raise
@@ -211,6 +217,7 @@ class SniperDatabase:
                     rows,
                 )
                 await self.conn.commit()
+                self._invalidate_targets_cache()
             except Exception:
                 await self.conn.rollback()
                 raise
@@ -218,18 +225,19 @@ class SniperDatabase:
 
     async def list_targets(self, *, enabled_only: bool = False) -> list[TargetSKU]:
         """Return all stored targets (optionally filtered to enabled ones)."""
-        sql = "SELECT config_json, enabled FROM targets"
+        if self._targets_cache is None:
+            cursor = await self.conn.execute("SELECT config_json, enabled FROM targets ORDER BY id")
+            rows = await cursor.fetchall()
+            parsed: list[TargetSKU] = []
+            for row in rows:
+                data = json.loads(row["config_json"])
+                data["enabled"] = bool(row["enabled"])
+                parsed.append(TargetSKU.from_dict(data))
+            self._targets_cache = parsed
+
         if enabled_only:
-            sql += " WHERE enabled = 1"
-        sql += " ORDER BY id"
-        cursor = await self.conn.execute(sql)
-        rows = await cursor.fetchall()
-        result: list[TargetSKU] = []
-        for row in rows:
-            data = json.loads(row["config_json"])
-            data["enabled"] = bool(row["enabled"])
-            result.append(TargetSKU.from_dict(data))
-        return result
+            return [t for t in self._targets_cache if t.enabled]
+        return list(self._targets_cache)
 
     async def get_target(self, target_id: str) -> TargetSKU | None:
         """Fetch a single TargetSKU by id."""
@@ -261,6 +269,7 @@ class SniperDatabase:
                 (json.dumps(data, ensure_ascii=False), int(enabled), _utc_now(), target_id),
             )
             await self.conn.commit()
+            self._invalidate_targets_cache()
             return True
 
     async def delete_target(self, target_id: str) -> bool:
@@ -268,6 +277,7 @@ class SniperDatabase:
         async with self._write_lock:
             cursor = await self.conn.execute("DELETE FROM targets WHERE id = ?", (target_id,))
             await self.conn.commit()
+            self._invalidate_targets_cache()
             return cursor.rowcount > 0
 
     async def is_seen(self, target_id: str, item_id: str) -> bool:
@@ -370,17 +380,35 @@ class SniperDatabase:
             )
             await self.conn.commit()
 
-    async def get_recent_sample_prices(self, target_id: str, limit: int = 200) -> list[float]:
+    async def get_recent_sample_prices(
+        self,
+        target_id: str,
+        limit: int = 200,
+        *,
+        since_hours: float | None = None,
+    ) -> list[float]:
         """Return recent clean `total_price` values stored for a target."""
-        cursor = await self.conn.execute(
-            """
-            SELECT total_price FROM price_samples
-            WHERE target_id = ?
-            ORDER BY sampled_at DESC
-            LIMIT ?
-            """,
-            (target_id, limit),
-        )
+        if since_hours is not None and since_hours > 0:
+            cutoff = (datetime.now(UTC) - timedelta(hours=since_hours)).isoformat()
+            cursor = await self.conn.execute(
+                """
+                SELECT total_price FROM price_samples
+                WHERE target_id = ? AND sampled_at >= ?
+                ORDER BY sampled_at DESC
+                LIMIT ?
+                """,
+                (target_id, cutoff, limit),
+            )
+        else:
+            cursor = await self.conn.execute(
+                """
+                SELECT total_price FROM price_samples
+                WHERE target_id = ?
+                ORDER BY sampled_at DESC
+                LIMIT ?
+                """,
+                (target_id, limit),
+            )
         rows = await cursor.fetchall()
         return [float(row["total_price"]) for row in rows]
 
