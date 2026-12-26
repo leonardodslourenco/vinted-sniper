@@ -1,4 +1,4 @@
-"""CLI entry point for baseline calibration, dry-runs, and running the bot."""
+"""CLI entry point for baseline calibration, dry-runs, target sync, and running the bot."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import sys
+from pathlib import Path
 
 from vinted_sniper.bot.discord_bot import VintedSniperBot
 from vinted_sniper.config import load_settings
@@ -55,7 +56,8 @@ async def _run_calibrate(target_id: str | None, pages: int) -> int:
         print("\n=== Market Baselines (Vinted.pt) ===")
         for tid, bl in results.items():
             if bl is None:
-                print(f"  {tid:<28} -> INSUFFICIENT CLEAN SAMPLES")
+                sample_cnt = len(await db.get_recent_sample_prices(tid, limit=200))
+                print(f"  {tid:<28} -> INSUFFICIENT CLEAN SAMPLES (stored={sample_cnt})")
             else:
                 print(
                     f"  {tid:<28} -> n={bl.sample_count:<3} | "
@@ -65,7 +67,7 @@ async def _run_calibrate(target_id: str | None, pages: int) -> int:
     return 0
 
 
-async def _run_dry_run(target_id: str | None) -> int:
+async def _run_dry_run(target_id: str | None, *, show_near_misses: bool = False) -> int:
     settings = load_settings(require_discord=False)
     async with (
         SniperDatabase(settings.db_path) as db,
@@ -102,9 +104,56 @@ async def _run_dry_run(target_id: str | None) -> int:
                 print(f"  rejections: {top_reasons}")
             for deal in deals:
                 print(_format_deal_line(deal))
+            if show_near_misses and stats.near_misses:
+                print("  near-misses:")
+                for nm in stats.near_misses[:3]:
+                    print(
+                        f"    ~ {nm.title[:60]} | {nm.total_price:.2f}€ vs {nm.reference_price:.2f}€ "
+                        f"(-{nm.discount_pct:.1f}%, net {nm.estimated_net_margin_eur:+.2f}€)"
+                    )
             total_deals += len(deals)
 
         print(f"\nDone. Total verified snipe candidates found: {total_deals}")
+    return 0
+
+
+async def _run_sync_targets(file_path: str | None) -> int:
+    settings = load_settings(require_discord=False)
+    path = Path(file_path) if file_path else settings.targets_path
+    if not path.is_file():
+        print(f"Targets file not found: {path}", file=sys.stderr)
+        return 1
+    async with (
+        SniperDatabase(settings.db_path) as db,
+        VintedClient(min_request_gap_s=settings.min_request_gap_s) as client,
+    ):
+        engine = SniperEngine(client=client, db=db, settings=settings)
+        count = await engine.sync_targets_from_file(path)
+        print(f"Synced {count} targets from {path} into {settings.db_path} (history preserved).")
+    return 0
+
+
+async def _run_list_targets() -> int:
+    settings = load_settings(require_discord=False)
+    async with SniperDatabase(settings.db_path) as db:
+        targets = await db.list_targets()
+        baselines = await db.list_baselines()
+        if not targets:
+            print("No targets stored in SQLite yet. Run `sync-targets` or `calibrate`.")
+            return 0
+        print(f"\n=== Stored Targets ({len(targets)}) in {settings.db_path} ===")
+        for t in targets:
+            state = "ON " if t.enabled else "OFF"
+            bl = baselines.get(t.id)
+            ref = (
+                f"Manual={t.manual_ref_price:.0f}€"
+                if t.manual_ref_price
+                else (f"P25={bl.p25_price:.0f}€ Med={bl.median_price:.0f}€ (n={bl.sample_count})" if bl else "uncalibrated")
+            )
+            print(
+                f"  [{state}] {t.id:<30} | cat={t.catalog_id:<5} | "
+                f">={t.min_discount_pct:>4.0f}% & >={t.min_net_margin_eur:>4.0f}€ | {ref}"
+            )
     return 0
 
 
@@ -135,7 +184,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     dry = sub.add_parser("dry-run", help="Run a Verify-first scan and print deals to stdout")
     dry.add_argument("--target", dest="target_id", default=None, help="Scan a single target ID")
+    dry.add_argument(
+        "--near-misses",
+        action="store_true",
+        help="Also print closest listings rejected by flip thresholds",
+    )
 
+    sync = sub.add_parser(
+        "sync-targets",
+        help="Upsert targets from JSON file into SQLite without wiping history/baselines",
+    )
+    sync.add_argument("--file", dest="file_path", default=None, help="Path to targets JSON file")
+
+    sub.add_parser("targets", help="List all targets currently stored in SQLite")
     sub.add_parser("run-bot", help="Start the Discord bot")
     return parser
 
@@ -148,7 +209,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "calibrate":
         return asyncio.run(_run_calibrate(args.target_id, max(1, args.pages)))
     if args.command == "dry-run":
-        return asyncio.run(_run_dry_run(args.target_id))
+        return asyncio.run(_run_dry_run(args.target_id, show_near_misses=args.near_misses))
+    if args.command == "sync-targets":
+        return asyncio.run(_run_sync_targets(args.file_path))
+    if args.command == "targets":
+        return asyncio.run(_run_list_targets())
     if args.command == "run-bot":
         return _run_bot()
     return 1
