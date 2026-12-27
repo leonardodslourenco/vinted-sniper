@@ -158,6 +158,9 @@ def evaluate_deal(
         return None
     ref_price, ref_source = resolved
 
+    if target.max_alert_price_eur is not None and listing.total_price > target.max_alert_price_eur:
+        return None
+
     discount_pct = round(((ref_price - listing.total_price) / ref_price) * 100.0, 1)
     estimated_net_margin = round(
         ref_price - (listing.total_price + target.estimated_shipping_eur), 2

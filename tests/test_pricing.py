@@ -110,6 +110,23 @@ def test_target_sku_rejects_nan_and_inf() -> None:
         _target(min_discount_pct=float("nan"))
     with pytest.raises(ValueError):
         _target(manual_ref_price=float("inf"))
+    with pytest.raises(ValueError):
+        _target(max_alert_price_eur=-10.0)
+
+
+def test_evaluate_deal_respects_max_alert_price_cap() -> None:
+    target = _target(
+        manual_ref_price=500.0,
+        min_discount_pct=15.0,
+        min_net_margin_eur=30.0,
+        max_alert_price_eur=340.0,
+    )
+    # 360€ total is -28% off 500€ but exceeds personal 340€ cap -> REJECT
+    assert evaluate_deal(target, _listing(342.0, 360.0), baseline=None) is None
+    # 315€ total is -37% off 500€ and within 340€ cap -> PASS
+    deal = evaluate_deal(target, _listing(300.0, 315.0), baseline=None)
+    assert deal is not None
+    assert deal.listing.total_price == 315.0
 
 
 def test_assess_risk_recognizes_spanish_and_italian_new_condition() -> None:

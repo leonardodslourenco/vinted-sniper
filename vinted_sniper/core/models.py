@@ -74,6 +74,7 @@ class TargetSKU:
     min_net_margin_eur: float = 25.0
     estimated_shipping_eur: float = 5.0
     manual_ref_price: float | None = None
+    max_alert_price_eur: float | None = None
     max_query_price: float | None = None
     min_price_eur: float = 5.0
     brand_id: int | None = None
@@ -102,6 +103,10 @@ class TargetSKU:
             not math.isfinite(self.manual_ref_price) or self.manual_ref_price <= 0
         ):
             raise ValueError(f"Target {self.id}: manual_ref_price must be > 0.")
+        if self.max_alert_price_eur is not None and (
+            not math.isfinite(self.max_alert_price_eur) or self.max_alert_price_eur <= 0
+        ):
+            raise ValueError(f"Target {self.id}: max_alert_price_eur must be > 0.")
         if self.max_query_price is not None and (
             not math.isfinite(self.max_query_price) or self.max_query_price <= 0
         ):
@@ -140,6 +145,11 @@ class TargetSKU:
                 if data.get("manual_ref_price") is not None
                 else None
             ),
+            max_alert_price_eur=(
+                float(data["max_alert_price_eur"])
+                if data.get("max_alert_price_eur") is not None
+                else None
+            ),
             max_query_price=(
                 float(data["max_query_price"]) if data.get("max_query_price") is not None else None
             ),
@@ -174,6 +184,7 @@ class TargetSKU:
             "min_net_margin_eur": self.min_net_margin_eur,
             "estimated_shipping_eur": self.estimated_shipping_eur,
             "manual_ref_price": self.manual_ref_price,
+            "max_alert_price_eur": self.max_alert_price_eur,
             "max_query_price": self.max_query_price,
             "min_price_eur": self.min_price_eur,
             "brand_id": self.brand_id,

@@ -740,6 +740,7 @@ class VintedSniperBot(commands.Bot):
                     f"Min discount: **>={target.min_discount_pct:.1f}%**\n"
                     f"Min net margin: **>={target.min_net_margin_eur:.0f} €**\n"
                     f"Min price floor: **{target.min_price_eur:.0f} €** | Ship: {target.estimated_shipping_eur:.2f} €\n"
+                    f"Max alert price: {f'**<= {target.max_alert_price_eur:.0f} €**' if target.max_alert_price_eur else 'No cap'}\n"
                     f"Manual ref: {f'{target.manual_ref_price:.2f} €' if target.manual_ref_price else 'None (uses P25)'}"
                 ),
                 inline=False,
@@ -903,6 +904,7 @@ class VintedSniperBot(commands.Bot):
             min_discount_pct="New min discount %",
             min_net_margin_eur="New min net margin (EUR)",
             min_price_eur="New min price floor (EUR)",
+            max_alert_price_eur="Max total price to alert on in EUR (pass 0 to remove cap)",
             estimated_shipping_eur="New estimated shipping (EUR)",
             manual_ref_price="Manual reference price in EUR (pass 0 to clear and use P25)",
             add_excludes="Comma-separated exclude keywords to append",
@@ -923,6 +925,7 @@ class VintedSniperBot(commands.Bot):
             min_discount_pct: float | None = None,
             min_net_margin_eur: float | None = None,
             min_price_eur: float | None = None,
+            max_alert_price_eur: float | None = None,
             estimated_shipping_eur: float | None = None,
             manual_ref_price: float | None = None,
             add_excludes: str | None = None,
@@ -949,6 +952,13 @@ class VintedSniperBot(commands.Bot):
             if min_price_eur is not None:
                 target.min_price_eur = min_price_eur
                 changes.append(f"min_price={min_price_eur}€")
+            if max_alert_price_eur is not None:
+                if max_alert_price_eur == 0:
+                    target.max_alert_price_eur = None
+                    changes.append("max_alert_price=cleared")
+                else:
+                    target.max_alert_price_eur = max_alert_price_eur
+                    changes.append(f"max_alert_price<={max_alert_price_eur}€")
             if estimated_shipping_eur is not None:
                 target.estimated_shipping_eur = estimated_shipping_eur
                 changes.append(f"shipping={estimated_shipping_eur}€")
