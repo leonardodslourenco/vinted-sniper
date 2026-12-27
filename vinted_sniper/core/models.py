@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,6 +46,7 @@ class ListingDetail:
     seller_reputation: float | None = None  # 0.0 to 1.0 (multiply by 5 for star rating)
     seller_has_photo: bool | None = None
     seller_is_business: bool = False
+    parsed_ok: bool = True
 
     @property
     def seller_stars(self) -> float | None:
@@ -65,12 +67,14 @@ class TargetSKU:
     search_query: str
     required_groups: list[list[str]] = field(default_factory=list)
     exclude_keywords: list[str] = field(default_factory=list)
+    description_exclude_keywords: list[str] = field(default_factory=list)
     allowed_sizes: list[str] = field(default_factory=list)
     allowed_conditions: list[str] = field(default_factory=list)
     min_discount_pct: float = 30.0
     min_net_margin_eur: float = 25.0
     estimated_shipping_eur: float = 5.0
     manual_ref_price: float | None = None
+    max_alert_price_eur: float | None = None
     max_query_price: float | None = None
     min_price_eur: float = 5.0
     brand_id: int | None = None
@@ -87,16 +91,30 @@ class TargetSKU:
             raise ValueError(f"Target {self.id}: name must be non-empty.")
         if self.catalog_id <= 0:
             raise ValueError(f"Target {self.id}: catalog_id must be positive.")
-        if not (0.0 <= self.min_discount_pct < 100.0):
+        if not math.isfinite(self.min_discount_pct) or not (0.0 <= self.min_discount_pct < 100.0):
             raise ValueError(f"Target {self.id}: min_discount_pct must be in [0, 100).")
-        if self.min_net_margin_eur < 0:
+        if not math.isfinite(self.min_net_margin_eur) or self.min_net_margin_eur < 0:
             raise ValueError(f"Target {self.id}: min_net_margin_eur must be >= 0.")
-        if self.estimated_shipping_eur < 0:
+        if not math.isfinite(self.estimated_shipping_eur) or self.estimated_shipping_eur < 0:
             raise ValueError(f"Target {self.id}: estimated_shipping_eur must be >= 0.")
-        if self.min_price_eur < 0:
+        if not math.isfinite(self.min_price_eur) or self.min_price_eur < 0:
             raise ValueError(f"Target {self.id}: min_price_eur must be >= 0.")
-        if self.manual_ref_price is not None and self.manual_ref_price <= 0:
+        if self.manual_ref_price is not None and (
+            not math.isfinite(self.manual_ref_price) or self.manual_ref_price <= 0
+        ):
             raise ValueError(f"Target {self.id}: manual_ref_price must be > 0.")
+        if self.max_alert_price_eur is not None and (
+            not math.isfinite(self.max_alert_price_eur) or self.max_alert_price_eur <= 0
+        ):
+            raise ValueError(f"Target {self.id}: max_alert_price_eur must be > 0.")
+        if self.max_query_price is not None and (
+            not math.isfinite(self.max_query_price) or self.max_query_price <= 0
+        ):
+            raise ValueError(f"Target {self.id}: max_query_price must be > 0.")
+        if self.ram_max_eur_per_gb is not None and (
+            not math.isfinite(self.ram_max_eur_per_gb) or self.ram_max_eur_per_gb <= 0
+        ):
+            raise ValueError(f"Target {self.id}: ram_max_eur_per_gb must be > 0.")
         if self.verify_mode not in {"verify_first", "speed_first"}:
             raise ValueError(
                 f"Target {self.id}: verify_mode must be 'verify_first' or 'speed_first'."
@@ -114,6 +132,9 @@ class TargetSKU:
                 [str(term) for term in group] for group in (data.get("required_groups") or [])
             ],
             exclude_keywords=[str(kw) for kw in (data.get("exclude_keywords") or [])],
+            description_exclude_keywords=[
+                str(kw) for kw in (data.get("description_exclude_keywords") or [])
+            ],
             allowed_sizes=[str(sz) for sz in (data.get("allowed_sizes") or [])],
             allowed_conditions=[str(c) for c in (data.get("allowed_conditions") or [])],
             min_discount_pct=float(data.get("min_discount_pct", 30.0)),
@@ -122,6 +143,11 @@ class TargetSKU:
             manual_ref_price=(
                 float(data["manual_ref_price"])
                 if data.get("manual_ref_price") is not None
+                else None
+            ),
+            max_alert_price_eur=(
+                float(data["max_alert_price_eur"])
+                if data.get("max_alert_price_eur") is not None
                 else None
             ),
             max_query_price=(
@@ -151,12 +177,14 @@ class TargetSKU:
             "search_query": self.search_query,
             "required_groups": self.required_groups,
             "exclude_keywords": self.exclude_keywords,
+            "description_exclude_keywords": self.description_exclude_keywords,
             "allowed_sizes": self.allowed_sizes,
             "allowed_conditions": self.allowed_conditions,
             "min_discount_pct": self.min_discount_pct,
             "min_net_margin_eur": self.min_net_margin_eur,
             "estimated_shipping_eur": self.estimated_shipping_eur,
             "manual_ref_price": self.manual_ref_price,
+            "max_alert_price_eur": self.max_alert_price_eur,
             "max_query_price": self.max_query_price,
             "min_price_eur": self.min_price_eur,
             "brand_id": self.brand_id,

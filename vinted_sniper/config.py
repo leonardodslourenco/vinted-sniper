@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,8 +24,8 @@ class Settings:
     db_path: Path
     targets_path: Path
     catalogs_path: Path
-    poll_interval_min_s: float = 25.0
-    poll_interval_max_s: float = 45.0
+    poll_interval_min_s: float = 8.0
+    poll_interval_max_s: float = 14.0
     baseline_refresh_hours: float = 6.0
     min_request_gap_s: float = 2.0
 
@@ -51,8 +52,8 @@ def _parse_positive_float(raw: str | None, default: float, name: str) -> float:
         value = float(raw.strip())
     except ValueError as exc:
         raise ValueError(f"Environment variable {name} must be a number, got: {raw!r}") from exc
-    if value <= 0:
-        raise ValueError(f"Environment variable {name} must be positive, got: {value}")
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"Environment variable {name} must be a finite positive number, got: {value}")
     return value
 
 
@@ -81,8 +82,8 @@ def load_settings(*, require_discord: bool = False) -> Settings:
     if not targets_path.is_absolute():
         targets_path = PROJECT_ROOT / targets_path
 
-    poll_min = _parse_positive_float(os.getenv("POLL_INTERVAL_MIN_S"), 25.0, "POLL_INTERVAL_MIN_S")
-    poll_max = _parse_positive_float(os.getenv("POLL_INTERVAL_MAX_S"), 45.0, "POLL_INTERVAL_MAX_S")
+    poll_min = _parse_positive_float(os.getenv("POLL_INTERVAL_MIN_S"), 8.0, "POLL_INTERVAL_MIN_S")
+    poll_max = _parse_positive_float(os.getenv("POLL_INTERVAL_MAX_S"), 14.0, "POLL_INTERVAL_MAX_S")
     if poll_max < poll_min:
         poll_max = poll_min
 

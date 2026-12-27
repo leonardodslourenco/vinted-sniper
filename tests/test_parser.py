@@ -19,8 +19,14 @@ def _wrap_catalog_html(items: list[dict]) -> str:
 def test_parse_price_variants() -> None:
     assert parse_price({"amount": "120.50", "currencyCode": "EUR"}) == 120.50
     assert parse_price("45,90 €") == 45.90
+    assert parse_price("1.200,00 €") == 1200.0
+    assert parse_price("1,200.50 €") == 1200.50
+    assert parse_price("1.200 €") == 1200.0
     assert parse_price(80) == 80.0
     assert parse_price(None) is None
+    assert parse_price(True) is None
+    assert parse_price("nan") is None
+    assert parse_price(float("inf")) is None
     assert parse_price("invalid") is None
 
 
@@ -114,7 +120,56 @@ def test_parse_item_detail_html_detects_reserved_and_no_photo() -> None:
         "</body></html>"
     )
     detail = parse_item_detail_html("555", html)
+    assert detail.parsed_ok is True
     assert detail.can_buy is False
     assert detail.is_reserved is True
     assert detail.seller_feedback_count == 0
     assert detail.seller_has_photo is False
+
+
+def test_parse_item_detail_html_marks_challenge_page_unparsed() -> None:
+    html = "<html><head><title>Just a moment...</title></head><body>Checking browser</body></html>"
+    detail = parse_item_detail_html("999", html)
+    assert detail.parsed_ok is False
+
+
+def test_parse_item_detail_html_anchors_to_target_item_over_recommended() -> None:
+    html = (
+        "<html><body>"
+        '{\\"item_id\\":\\"111\\",\\"can_buy\\":false,\\"is_hidden\\":false,\\"is_reserved\\":true}'
+        + ("x" * 7000)
+        + '{\\"item_id\\":\\"222\\",\\"can_buy\\":true,\\"is_hidden\\":false,\\"is_reserved\\":false,'
+        '\\"business\\":false,\\"feedback_count\\":25,\\"feedback_reputation\\":0.96,'
+        '\\"name\\":\\"real_seller\\",\\"photo\\":{\\"id\\":\\"1\\"}}'
+        "</body></html>"
+    )
+    detail = parse_item_detail_html("222", html)
+    assert detail.parsed_ok is True
+    assert detail.can_buy is True
+    assert detail.is_reserved is False
+    assert detail.seller_name == "real_seller"
+    assert detail.seller_feedback_count == 25
+
+
+def test_parse_catalog_html_drops_empty_url_and_bad_fav_count() -> None:
+    bad_url_entry = {
+        "productItem": {
+            "id": 1,
+            "title": "No URL item",
+            "url": "",
+            "price": {"amount": "100.00", "currencyCode": "EUR"},
+        }
+    }
+    bad_fav_entry = {
+        "productItem": {
+            "id": 2,
+            "title": "Valid item",
+            "url": "/items/2",
+            "price": {"amount": "100.00", "currencyCode": "EUR"},
+            "favouriteCount": "N/A",
+        }
+    }
+    listings = parse_catalog_html(_wrap_catalog_html([bad_url_entry, bad_fav_entry]))
+    assert len(listings) == 1
+    assert listings[0].item_id == "2"
+    assert listings[0].favourite_count == 0

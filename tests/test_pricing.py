@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
+
 from vinted_sniper.core.models import Listing, ListingDetail, TargetSKU
-from vinted_sniper.core.pricing import assess_risk, compute_market_baseline, evaluate_deal
+from vinted_sniper.core.pricing import (
+    assess_risk,
+    compute_market_baseline,
+    evaluate_deal,
+    trim_outliers_iqr,
+)
 
 
 def _target(**overrides: object) -> TargetSKU:
@@ -90,3 +97,46 @@ def test_assess_risk_flags_scam_and_counterfeit_patterns() -> None:
     assert any("0 reviews" in f for f in risk.flags)
     assert any("Counterfeit risk" in f for f in risk.flags)
     assert any("no profile photo" in f.lower() for f in risk.flags)
+
+
+def test_trim_outliers_iqr_handles_zero_iqr_and_non_finite() -> None:
+    prices = [1.0, 200.0, 200.0, 200.0, 200.0, 200.0, 200.0, 9999.0, float("nan"), float("inf")]
+    trimmed = trim_outliers_iqr(prices)
+    assert trimmed == [200.0] * 6
+
+
+def test_target_sku_rejects_nan_and_inf() -> None:
+    with pytest.raises(ValueError):
+        _target(min_discount_pct=float("nan"))
+    with pytest.raises(ValueError):
+        _target(manual_ref_price=float("inf"))
+    with pytest.raises(ValueError):
+        _target(max_alert_price_eur=-10.0)
+
+
+def test_evaluate_deal_respects_max_alert_price_cap() -> None:
+    target = _target(
+        manual_ref_price=500.0,
+        min_discount_pct=15.0,
+        min_net_margin_eur=30.0,
+        max_alert_price_eur=340.0,
+    )
+    # 360€ total is -28% off 500€ but exceeds personal 340€ cap -> REJECT
+    assert evaluate_deal(target, _listing(342.0, 360.0), baseline=None) is None
+    # 315€ total is -37% off 500€ and within 340€ cap -> PASS
+    deal = evaluate_deal(target, _listing(300.0, 315.0), baseline=None)
+    assert deal is not None
+    assert deal.listing.total_price == 315.0
+
+
+def test_assess_risk_recognizes_spanish_and_italian_new_condition() -> None:
+    fashion_target = _target(niche="Fashion")
+    detail = ListingDetail(
+        item_id="101",
+        seller_feedback_count=0,
+        seller_reputation=0.0,
+        condition="Nuevo con etiquetas",
+    )
+    risk = assess_risk(_listing(50.0, 55.0), detail, fashion_target)
+    assert risk.level == "high"
+    assert any("Counterfeit risk" in f for f in risk.flags)

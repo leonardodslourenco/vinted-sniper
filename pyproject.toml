@@ -21,6 +21,9 @@ dev = [
     "ruff>=0.9.0",
 ]
 
+[project.scripts]
+vinted-sniper = "vinted_sniper.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["vinted_sniper*"]
 
